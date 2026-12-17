@@ -474,3 +474,19 @@ textarea.input { height: auto; min-height: 88px; padding: 12px 16px; resize: ver
   .cards.grid-2 .store { height: 100%; }
 }
 .cards.grid-2 > .empty { grid-column: 1 / -1; }
+
+/* nhóm brand / subbrand */
+.brand-blk { margin-bottom: 6px; }
+.brand-h { display: flex; align-items: center; gap: 8px; margin: 16px 2px 8px; font-weight: 700; font-size: 15.5px; color: var(--bc); }
+.brand-h i { width: 10px; height: 10px; border-radius: 3px; background: var(--bc); }
+.brand-h span { margin-left: auto; color: var(--muted); font-weight: 500; font-size: 12.5px; }
+details.grp { margin-bottom: 8px; overflow: hidden; }
+details.grp summary { list-style: none; display: flex; align-items: center; gap: 9px; padding: 12px 14px; font-weight: 600; cursor: pointer; user-select: none; }
+details.grp summary::-webkit-details-marker { display: none; }
+details.grp summary .sub-dot { width: 4px; height: 18px; border-radius: 2px; background: var(--bc); flex: none; }
+details.grp summary .sub-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.grp summary .icon-sm { margin-left: auto; color: var(--muted); transition: transform .3s var(--spring); flex: none; }
+details.grp[open] summary .icon-sm { transform: rotate(90deg); }
+details.grp[open] .grp-body { animation: viewIn .3s var(--ease) both; }
+.grp-body { border-top: 1px solid var(--line); }
+.grp-body .promo + .promo { border-top: 1px solid var(--line); }

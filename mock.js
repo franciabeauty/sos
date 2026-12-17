@@ -33,14 +33,16 @@
   }
   const POG = {};
   STORES.forEach((s, i) => { POG[s.code] = { status: s.pog, note: '', slots: { bigen: s.pog === 'done' ? ['mock-b' + i, i % 2 ? 'mock-c' + i : ''] : ['', ''], cleo: s.pog === 'done' ? ['mock-d' + i, ''] : ['', ''], shelf_bigen: i % 3 === 0 ? ['mock-e' + i, ''] : ['', ''], shelf_cleo: ['', ''] }, photoCount: s.pog === 'done' ? 3 : 0 }; });
-  const ASSORT = ['Kem nhuộm tóc Bigen Speedy Color Cream 3', 'Kem nhuộm tóc Bigen Speedy Color Cream 4', 'Kem nhuộm tóc Bigen Speedy 5', 'Bột nhuộm Bigen Hair Color 77', 'Kem nhuộm Bigen Cream Tone 4G Nâu sáng', 'Kem tẩy lông Cleo Avocado 50g', 'Kem tẩy lông Cleo Sensitive 50g', 'Kem tẩy lông Cleo Whitening 25g', 'Gel tẩy lông Cleo 90g'];
+  const ASSORT = ['Kem nhuộm tóc Bigen Speedy Color Cream 3', 'Kem nhuộm tóc Bigen Speedy Color Cream 4', 'Kem nhuộm tóc Bigen Speedy 881', 'Kem nhuộm tóc Bigen Speedy 882', 'Kem nhuộm tóc Bigen Silk Touch 5B Nâu socola', 'Kem nhuộm tóc Bigen Cream Tone 4G Nâu Sáng', 'Kem nhuộm tóc Bigen 101- Đen', 'Cleo kem tẩy lông da thường 50g', 'Cleo kem tẩy lông da nhạy cảm 100g', 'Cleo gel dưỡng dịu da sau tẩy lông 20g', 'Cleo tẩy da chết sữa chua dâu (Yogurt Strawberry) 200ml', 'Cleo xịt thơm cơ thể hương kem lê (Pear Gelato) 100ml'];
   const iso = (d) => d.toISOString().slice(0, 10);
   const day = (n) => new Date(Date.now() + n * 86400000);
   const CTKM = [];
   chains.forEach((c, k) => {
     CTKM.push({ chain: c, brand: 'Bigen', sub: 'BSH Bigen Nhật', sku: 'Kem nhuộm Bigen Speedy Color Cream 4', barcode: '49872050411' + k, deal: 'Giảm giá trực tiếp', pct: '15%', price: '250.363', promo: '212.809', offer: '', period: '1/12 - 31/12', scope: 'All store', note: '', from: iso(day(-10)), to: iso(day(12)), state: 'active' });
-    CTKM.push({ chain: c, brand: 'Cleo', sub: 'Cleo', sku: 'Combo 2 kem tẩy lông Cleo Avocado', barcode: '89357000' + k, deal: 'Mua 2 giảm thêm', pct: '20%', price: '89.000', promo: '71.200', offer: 'Tặng bông tẩy trang', period: '28/12 - 30/1', scope: 'All store', note: 'Trưng bày ụ đầu kệ', from: iso(day(9)), to: iso(day(42)), state: 'upcoming' });
-    CTKM.push({ chain: c, brand: 'Bigen', sub: 'Bigen', sku: 'Black Friday Bigen', barcode: '', deal: 'BLACK FRIDAY', pct: '10%', price: '250.363', promo: '225.327', offer: '', period: '19/11 - 2/12', scope: 'All store', note: '', from: iso(day(-30)), to: iso(day(-16)), state: 'ended' });
+    CTKM.push({ chain: c, brand: 'Bigen', sub: 'BST Bigen Silk Touch', sku: 'Kem nhuộm tóc Bigen Silk Touch 5B Nâu socola', barcode: '', deal: 'Post Tết', pct: '12%', price: '189.000', promo: '166.320', offer: '', period: '1/12 - 31/12', scope: 'All store', note: '', from: iso(day(-10)), to: iso(day(12)), state: 'active' });
+    CTKM.push({ chain: c, brand: 'Cleo', sub: 'Cleo Body Mist', sku: 'Cleo xịt thơm cơ thể Pear Gelato 100ml', barcode: '', deal: 'Mua 1 tặng 1', pct: '', price: '119.000', promo: '119.000', offer: 'Tặng 1 chai 30ml', period: '5/12 - 25/12', scope: 'All store', note: '', from: iso(day(-5)), to: iso(day(8)), state: 'active' });
+    CTKM.push({ chain: c, brand: 'Cleo', sub: 'Cleo Tẩy lông', sku: 'Combo 2 kem tẩy lông Cleo da thường', barcode: '89357000' + k, deal: 'Mua 2 giảm thêm', pct: '20%', price: '89.000', promo: '71.200', offer: 'Tặng bông tẩy trang', period: '28/12 - 30/1', scope: 'All store', note: 'Trưng bày ụ đầu kệ', from: iso(day(9)), to: iso(day(42)), state: 'upcoming' });
+    CTKM.push({ chain: c, brand: 'Bigen', sub: 'BHCC Bigen Xám', sku: 'Kem nhuộm tóc Bigen Speedy 881', barcode: '', deal: 'BLACK FRIDAY', pct: '10%', price: '250.363', promo: '225.327', offer: '', period: '19/11 - 2/12', scope: 'All store', note: '', from: iso(day(-30)), to: iso(day(-16)), state: 'ended' });
   });
   const ISSUES = [];
   const mkIssue = (id, code, type, title, levels, extra) => {

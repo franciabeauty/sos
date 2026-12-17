@@ -585,12 +585,33 @@ function apiBootstrap_(ctx) {
 }
 
 function apiRefresh_() {
-  cacheDel_(['stores', 'pog', 'users', 'assort', 'ctkm']);
+  cacheDel_(['stores', 'pog', 'users', 'assort2', 'ctkm']);
   return { ok: true };
 }
 
+// Phân brand/subbrand theo sheet PRODUCT_MAP, thiếu thì đoán theo tên (cùng tên subbrand với sheet CTKM)
+var SUB_RULES = [
+  ['Bigen', 'BCT Bigen Cream Tone', /cream tone/i], ['Bigen', 'BST Bigen Silk Touch', /silk touch/i],
+  ['Bigen', 'BSCC Bigen Speedy', /speedy conditioning/i], ['Bigen', 'BSH Bigen Nhật', /speedy color cream/i],
+  ['Bigen', 'BHCC Bigen Xám', /speedy \d{3}/i], ['Bigen', 'BMS Bigen Men', /bigen 10\d/i],
+  ['Cleo', 'Cleo Dưỡng sau tẩy lông', /sau tẩy lông/i], ['Cleo', 'Cleo Tẩy lông', /tẩy lông/i],
+  ['Cleo', 'Cleo Body Scrub', /tẩy da chết/i], ['Cleo', 'Cleo Body Mist', /xịt thơm/i]
+];
+function classify_(name, pmap) {
+  var hit = pmap && pmap[norm_(name)];
+  if (hit) return hit;
+  for (var i = 0; i < SUB_RULES.length; i++) if (SUB_RULES[i][2].test(name)) return [SUB_RULES[i][0], SUB_RULES[i][1]];
+  if (/cleo/i.test(name)) return ['Cleo', 'Cleo khác'];
+  if (/bigen/i.test(name)) return ['Bigen', 'Bigen khác'];
+  return ['Khác', 'Khác'];
+}
 function readAssort_() {
-  return cached_('assort', function () {
+  return cached_('assort2', function () {
+    var pmap = {};
+    var ps = book_('CAM_NANG').getSheetByName('PRODUCT_MAP');
+    if (ps) ps.getDataRange().getDisplayValues().slice(1).forEach(function (r) {
+      if (str_(r[0])) pmap[norm_(r[0])] = [str_(r[1]) || 'Khác', str_(r[2]) || 'Khác'];
+    });
     var v = sheet_('CAM_NANG', SH.ASSORT).getDataRange().getDisplayValues();
     var H = headerMap_(v[0]);
     var cCode = H['StoreCode'] !== undefined ? H['StoreCode'] : 1;
@@ -598,7 +619,9 @@ function readAssort_() {
     for (var i = 1; i < v.length; i++) {
       var code = str_(v[i][cCode]);
       if (!code) continue;
-      (map[code] = map[code] || []).push([str_(v[i][H['ProductId']]), str_(v[i][H['ProductName']])]);
+      var name = str_(v[i][H['ProductName']]);
+      var bs = classify_(name, pmap);
+      (map[code] = map[code] || []).push([str_(v[i][H['ProductId']]), name, bs[0], bs[1]]);
     }
     return map;
   }, 1800);
@@ -651,7 +674,7 @@ function apiStoreDetail_(ctx, req) {
   store.canEdit = canEditStore_(u, s);
   return {
     store: store,
-    assortment: (readAssort_()[s.code] || []).map(function (a) { return { id: a[0], name: a[1] }; }),
+    assortment: (readAssort_()[s.code] || []).map(function (a) { return { id: a[0], name: a[1], brand: a[2], sub: a[3] }; }),
     ctkm: ctkm,
     pog: { status: p.status, statusText: p.statusText, note: p.note, slots: p.slots, photoCount: p.photoCount }
   };

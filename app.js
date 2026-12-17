@@ -790,7 +790,7 @@
       const ub = $('[data-upd-contact]', p);
       if (ub) ub.onclick = () => openContactForm(st, () => sh.redraw());
       const ab = $('#aq', p);
-      if (ab) ab.oninput = () => { const q = fold(ab.value); $$('.sku', p).forEach((r) => r.classList.toggle('hidden', !fold(r.textContent).includes(q))); };
+      if (ab) ab.oninput = () => { const q = fold(ab.value); $$('.sku', p).forEach((r) => r.classList.toggle('hidden', !fold(r.textContent).includes(q))); $$('.grp', p).forEach((g) => { const any = $$('.sku:not(.hidden)', g).length; g.classList.toggle('hidden', !any); if (q && any) g.open = true; }); $$('.brand-blk', p).forEach((b) => b.classList.toggle('hidden', !$$('.grp:not(.hidden)', b).length)); };
       $$('[data-ctf]', p).forEach((b) => (b.onclick = () => { S.ctkmFilter = b.dataset.ctf; $('#stPane', sh.body).innerHTML = ctkmPane(d); bindPane($('#stPane', sh.body), st, d); }));
       $$('[data-slot]', p).forEach((b) => (b.onclick = () => { const ids = JSON.parse(b.dataset.all); viewer(ids, Number(b.dataset.idx), JSON.parse(b.dataset.labels)); }));
       const pu = $('[data-pog-up]', p);
@@ -818,14 +818,44 @@
       </dl></div>
       ${s.canEdit ? `<div style="margin-top:16px"><button class="btn btn-primary btn-block" data-upd-contact>${ic('edit', 'icon-sm')} Cập nhật liên hệ</button></div>` : ''}`;
   }
+  const SUB_RULES = [
+    ['Bigen', 'BCT Bigen Cream Tone', /cream tone/i], ['Bigen', 'BST Bigen Silk Touch', /silk touch/i],
+    ['Bigen', 'BSCC Bigen Speedy', /speedy conditioning/i], ['Bigen', 'BSH Bigen Nhật', /speedy color cream/i],
+    ['Bigen', 'BHCC Bigen Xám', /speedy \d{3}/i], ['Bigen', 'BMS Bigen Men', /bigen 10\d/i],
+    ['Cleo', 'Cleo Dưỡng sau tẩy lông', /sau tẩy lông/i], ['Cleo', 'Cleo Tẩy lông', /tẩy lông/i],
+    ['Cleo', 'Cleo Body Scrub', /tẩy da chết/i], ['Cleo', 'Cleo Body Mist', /xịt thơm/i]
+  ];
+  function classify(name) {
+    const r = SUB_RULES.find((x) => x[2].test(name));
+    if (r) return [r[0], r[1]];
+    return /cleo/i.test(name) ? ['Cleo', 'Cleo khác'] : /bigen/i.test(name) ? ['Bigen', 'Bigen khác'] : ['Khác', 'Khác'];
+  }
+  const BRAND_COLOR = { Bigen: 'var(--iris)', Cleo: 'var(--rose)' };
+  const brandColor = (b) => BRAND_COLOR[b] || 'var(--muted)';
+  // gom nhóm: [{brand, count, subs:[{sub, items}]}]
+  function groupBrand(items, brandOf, subOf) {
+    const order = (b) => (b === 'Bigen' ? 0 : b === 'Cleo' ? 1 : 2);
+    const m = {};
+    items.forEach((x) => { const b = brandOf(x) || 'Khác', s = subOf(x) || 'Khác'; ((m[b] = m[b] || {})[s] = m[b][s] || []).push(x); });
+    return Object.keys(m).sort((a, b) => order(a) - order(b) || a.localeCompare(b, 'vi')).map((b) => ({
+      brand: b, count: Object.values(m[b]).reduce((n, l) => n + l.length, 0),
+      subs: Object.keys(m[b]).sort((a, c) => a.localeCompare(c, 'vi')).map((s) => ({ sub: s, items: m[b][s] }))
+    }));
+  }
+  function groupHTML(groups, itemHTML, opts = {}) {
+    return groups.map((g) => `<div class="brand-blk" style="--bc:${brandColor(g.brand)}">
+      <div class="brand-h"><i></i>${esc(g.brand)}<span>${g.count} ${opts.unit || 'sản phẩm'}</span></div>
+      ${g.subs.map((s) => `<details class="card grp" ${opts.collapsed ? '' : 'open'}><summary><span class="sub-dot"></span><span class="sub-n">${esc(s.sub)}</span><span class="tag iris plain">${s.items.length}</span>${ic('chev', 'icon-sm')}</summary>
+        <div class="grp-body">${s.items.map(itemHTML).join('')}</div></details>`).join('')}
+    </div>`).join('');
+  }
   function assortPane(d) {
-    const a = d.assortment || [];
+    const a = (d.assortment || []).map((x) => (x.sub ? x : Object.assign({}, x, { brand: classify(x.name)[0], sub: classify(x.name)[1] })));
     if (!a.length) return `<div class="empty">${emptyArt('pog')}<b>Chưa có assortment</b>Cửa hàng này chưa có danh sách sản phẩm.</div>`;
-    const brandOf = (n) => /cleo/i.test(n) ? ['Cleo', 'var(--rose)'] : /bigen/i.test(n) ? ['Bigen', 'var(--iris)'] : ['Khác', 'var(--muted)'];
-    const nB = a.filter((x) => brandOf(x.name)[0] === 'Bigen').length, nC = a.filter((x) => brandOf(x.name)[0] === 'Cleo').length;
-    return `<div class="section-t"><h4>${a.length} sản phẩm</h4><span>Bigen ${nB} · Cleo ${nC}</span></div>
+    const groups = groupBrand(a, (x) => x.brand, (x) => x.sub);
+    return `<div class="section-t"><h4>${a.length} sản phẩm</h4><span>${groups.map((g) => esc(g.brand) + ' ' + g.count).join(' · ')}</span></div>
       ${a.length > 8 ? `<div class="search">${ic('search')}<input class="input" id="aq" placeholder="Tìm sản phẩm"></div>` : ''}
-      <div class="card">${a.map((x) => { const [, col] = brandOf(x.name); return `<div class="sku"><span class="bd" style="background:${col}"></span><span class="code">${esc(x.id)}</span><span>${esc(x.name)}</span></div>`; }).join('')}</div>`;
+      ${groupHTML(groups, (x) => `<div class="sku"><span class="code">${esc(x.id)}</span><span>${esc(x.name)}</span></div>`)}`;
   }
   function ctkmPane(d) {
     const all = d.ctkm || [];
@@ -838,13 +868,13 @@
         <button class="chip ${f === 'now' ? 'on' : ''}" data-ctf="now">Đang chạy <span class="n">${cnt.now}</span></button>
         <button class="chip ${f === 'next' ? 'on' : ''}" data-ctf="next">Sắp tới <span class="n">${cnt.next}</span></button>
         <button class="chip ${f === 'past' ? 'on' : ''}" data-ctf="past">Đã kết thúc <span class="n">${cnt.past}</span></button></div>
-      <div class="cards stagger">${list.length ? list.map((c, i) => `<div class="card promo" style="--i:${i}">
-        <div class="top"><div><div class="t">${esc(c.sku)}</div><div style="color:var(--muted);font-size:12.5px;margin-top:2px">${esc(c.brand)} · ${esc(c.deal)}</div></div>${c.pct ? `<div class="pct">-${esc(String(c.pct).replace('-', ''))}</div>` : ''}</div>
+      ${list.length ? groupHTML(groupBrand(list, (c) => c.brand, (c) => c.sub), (c) => `<div class="promo">
+        <div class="top"><div><div class="t">${esc(c.sku)}</div><div style="color:var(--muted);font-size:12.5px;margin-top:2px">${esc(c.deal)}</div></div>${c.pct ? `<div class="pct">-${esc(String(c.pct).replace('-', ''))}</div>` : ''}</div>
         <div class="row">${st[c.state] || ''}<span>${ic('clock', 'icon-sm')} ${esc(c.period)}</span>
           ${c.price ? `<span class="price"><s>${esc(c.price)}</s> → <b>${esc(c.promo)}</b></span>` : ''}
           ${c.offer && c.offer !== 'Không áp dụng' ? `<span>Offer: ${esc(c.offer)}</span>` : ''}
           ${c.barcode ? `<span class="num">${esc(c.barcode)}</span>` : ''}</div>
-        ${c.note ? `<div class="row">${esc(c.note)}</div>` : ''}</div>`).join('') : `<div class="empty"><b>Không có chương trình</b>Thử xem nhóm khác.</div>`}</div>`;
+        ${c.note ? `<div class="row">${esc(c.note)}</div>` : ''}</div>`, { unit: 'chương trình' }) : `<div class="empty"><b>Không có chương trình</b>Thử xem nhóm khác.</div>`}`;
   }
   const POG_LABEL = { bigen: 'POG Bigen', cleo: 'POG Cleo', shelf_bigen: 'Quầy kệ Bigen', shelf_cleo: 'Quầy kệ Cleo' };
   function pogPane(s, d) {
