@@ -490,3 +490,5 @@ details.grp[open] summary .icon-sm { transform: rotate(90deg); }
 details.grp[open] .grp-body { animation: viewIn .3s var(--ease) both; }
 .grp-body { border-top: 1px solid var(--line); }
 .grp-body .promo + .promo { border-top: 1px solid var(--line); }
+.mini.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mini.four div { white-space: nowrap; }

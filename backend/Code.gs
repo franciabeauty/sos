@@ -29,7 +29,8 @@ var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
 var ST = { OPEN: 'Mở', DOING: 'Đang xử lý', ESC: 'Đã chuyển cấp', CLOSED: 'Đóng' };
 var ISSUE_TYPES = ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Khác'];
 var POG_DONE = 'Đã cập nhật POG', POG_TODO = 'Chưa cập nhật POG', POG_NA = 'Không áp dụng POG';
-var CONTACT_DONE = 'Đã cập nhật', CONTACT_NONE = 'Chưa có';
+var CONTACT_DONE = 'Đã cập nhật', CONTACT_NONE = 'Chưa có', CONTACT_REFUSED = 'Không xin được';
+var REFUSE_REASONS = ['Chuỗi không cho cung cấp', 'Cửa hàng trưởng không đồng ý', 'Cửa hàng đang đóng cửa', 'Không gặp được người phụ trách', 'Khác'];
 
 var POG_TYPES = {
   bigen:       { label: 'POG Bigen',     file: 'POG-Bigen',    cols: ['POG Bigen 1', 'POG Bigen 2'] },
@@ -497,7 +498,7 @@ function readStores_() {
         days: nums_(g(r, 'days')), weeks: nums_(g(r, 'weeks')),
         contact: {
           name: g(r, 'ctName'), phone: g(r, 'ctPhone'), title: g(r, 'ctTitle'), note: g(r, 'ctNote'),
-          status: g(r, 'ctStatus') === CONTACT_DONE ? 'done' : 'none', at: g(r, 'ctAt'), by: g(r, 'ctBy')
+          status: g(r, 'ctStatus') === CONTACT_DONE ? 'done' : (g(r, 'ctStatus') === CONTACT_REFUSED ? 'refused' : 'none'), at: g(r, 'ctAt'), by: g(r, 'ctBy')
         }
       });
     }
@@ -579,7 +580,8 @@ function apiBootstrap_(ctx) {
     today: todayInfo_(),
     stores: stores,
     issueTypes: ISSUE_TYPES,
-    contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Nhân viên', 'Khác'],
+    contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Trưởng ca', 'Nhân viên', 'Khác'],
+    refuseReasons: REFUSE_REASONS,
     badge: { myOpen: mine.length, myOverdue: mine.filter(function (is) { return is.overdue; }).length }
   };
 }
@@ -682,9 +684,18 @@ function apiStoreDetail_(ctx, req) {
 
 function apiUpdateContact_(ctx, req) {
   var u = ctx.user;
+  var refused = !!req.refused;
   var name = str_(req.name), phone = str_(req.phone).replace(/[^\d+]/g, ''), title = str_(req.title), note = str_(req.note);
-  if (!name) throw uerr_('Nhập tên người liên hệ');
-  if (!/^(\+?84|0)\d{8,10}$/.test(phone)) throw uerr_('Số điện thoại không hợp lệ');
+  if (refused) {
+    var reason = str_(req.reason);
+    if (!reason) throw uerr_('Chọn lý do không xin được');
+    name = ''; phone = ''; title = '';
+    note = 'Không xin được: ' + reason + (note ? ' — ' + note : '');
+  } else {
+    if (!name) throw uerr_('Nhập tên người liên hệ');
+    if (!/^(\+?84|0)\d{8,10}$/.test(phone)) throw uerr_('Số điện thoại không hợp lệ');
+  }
+  var status = refused ? CONTACT_REFUSED : CONTACT_DONE;
   var s = storeFor_(u, req.code, true);
   return withLock_(function () {
     var sh = sheet_('STORE_MASTER', SH.STORES);
@@ -702,12 +713,12 @@ function apiUpdateContact_(ctx, req) {
       cell.setValue(val);
     };
     set('ctName', name); set('ctPhone', phone, true); set('ctTitle', title); set('ctNote', note);
-    set('ctStatus', CONTACT_DONE); set('ctAt', when, true); set('ctBy', u.name);
-    sheet_('STORE_MASTER', SH.CONTACT_LOG).appendRow([now, s.code, s.name, u.name, name, "'" + phone, title, note]);
+    set('ctStatus', status); set('ctAt', when, true); set('ctBy', u.name);
+    sheet_('STORE_MASTER', SH.CONTACT_LOG).appendRow([now, s.code, s.name, u.name, name, phone ? "'" + phone : '', title, note]);
     cacheDel_(['stores']);
     log_(u.username, 'updateContact', s.code);
     var o = decorateStore_(s, readPog_());
-    o.contact = { name: name, phone: phone, title: title, note: note, status: 'done', at: when, by: u.name };
+    o.contact = { name: name, phone: phone, title: title, note: note, status: refused ? 'refused' : 'done', at: when, by: u.name };
     o.canEdit = true;
     return { store: o };
   });

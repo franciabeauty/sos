@@ -111,9 +111,12 @@ const SL = M.BOOKS.SM.getSheetByName('Store list');
 ok(SL.data[1][19] === 'Chị Lan' && SL.data[1][20] === '0901234567' && SL.data[1][23] === 'Đã cập nhật' && SL.data[1][25] === 'Nguyễn Văn Hào', 'contact written to Store list');
 ok(M.BOOKS.SM.getSheetByName('Contact_Log').data.length === 2, 'contact log appended');
 bad(call('updateContact', { code: 'S001', name: 'x', phone: '0901234567' }, tFin), 'fin cannot update', 'quyền');
+must(call('updateContact', { code: 'S002', refused: true, reason: 'Chuỗi không cho cung cấp' }, tHao), 'refused contact');
+ok(SL.data[2][23] === 'Không xin được' && SL.data[2][22] === 'Không xin được: Chuỗi không cho cung cấp' && SL.data[2][20] === '', 'refused written');
+bad(call('updateContact', { code: 'S002', refused: true }, tHao), 'refused needs reason', 'lý do');
 bad(call('updateContact', { code: 'S001', name: 'x', phone: '12' }, tHao), 'bad phone rejected');
 freshMemo();
-ok(must(call('bootstrap', {}, tHao), 'b').stores[0].contact.status === 'done', 'bootstrap reflects new contact');
+const bb = must(call('bootstrap', {}, tHao), 'b'); ok(bb.stores[0].contact.status === 'done' && bb.stores[1].contact.status === 'refused', 'bootstrap reflects contact statuses');
 
 console.log('— POG upload');
 const img = Buffer.from('fakejpeg').toString('base64');

@@ -351,8 +351,8 @@
       <main class="login">
         <form class="login-card glass" autocomplete="on" novalidate>
           <div class="logo logo-float">SOS</div>
-          <h1>Zone 1 · Hồ Chí Minh</h1>
-          <p class="sub">Thông tin cửa hàng, POG và vấn đề cần xử lý của team sales.</p>
+          <h1>Zone 1 · Hồ Chí Minh - Bình Dương - Đồng Nai</h1>
+          <p class="sub">Thông tin cửa hàng, POG và vấn đề cần xử lý.</p>
           <label class="field"><span>Tên đăng nhập</span><input class="input" name="u" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
           <label class="field"><span>Mật khẩu</span><input class="input" name="p" type="password" autocomplete="current-password" required></label>
           <div class="form-error">${esc(msg)}</div>
@@ -592,7 +592,7 @@
   }
 
   function storeCard(s, i, showDist) {
-    const ct = s.contact.status === 'done' ? '<span class="tag done">Liên hệ</span>' : '<span class="tag todo">Chưa có liên hệ</span>';
+    const ct = s.contact.status === 'done' ? '<span class="tag done">Liên hệ</span>' : s.contact.status === 'refused' ? '<span class="tag warn">Không xin được LH</span>' : '<span class="tag todo">Chưa có liên hệ</span>';
     const pg = s.pog === 'done' ? '<span class="tag done">POG</span>' : s.pog === 'na' ? '<span class="tag na">Không áp dụng POG</span>' : '<span class="tag todo">Chưa có POG</span>';
     const dist = showDist && s.km != null ? `<div class="dist">${fmtKm(s.km)}<small>cách bạn</small></div>` : `<span style="color:var(--muted)">${ic('chev', 'icon-sm')}</span>`;
     return `<button class="store card" style="--i:${i};--cc:${chainColor(s.chain)}" data-code="${esc(s.code)}">
@@ -802,7 +802,7 @@
 
   function contactPane(s) {
     const c = s.contact;
-    const tag = c.status === 'done' ? '<span class="tag done">Đã cập nhật</span>' : '<span class="tag todo">Chưa có</span>';
+    const tag = c.status === 'done' ? '<span class="tag done">Đã cập nhật</span>' : c.status === 'refused' ? '<span class="tag warn">Không xin được</span>' : '<span class="tag todo">Chưa có</span>';
     return `<div class="section-t"><h4>Người liên hệ</h4>${tag}</div>
       <div class="card"><dl class="kv">
         <dt>Họ tên</dt><dd>${esc(c.name) || '—'}</dd>
@@ -911,35 +911,63 @@
   function openContactForm(s, done) {
     const c = s.contact;
     const titles = S.boot.contactTitles || [];
+    const reasons = S.boot.refuseReasons || ['Chuỗi không cho cung cấp', 'Cửa hàng trưởng không đồng ý', 'Cửa hàng đang đóng cửa', 'Không gặp được người phụ trách', 'Khác'];
+    let mode = c.status === 'refused' ? 'refused' : 'ok';
+    let reason = '';
     const sh = openSheet({
       title: 'Cập nhật liên hệ', sub: esc(s.name),
-      body: `<form id="cf" novalidate>
-        <label class="field"><span>Họ tên người liên hệ</span><input class="input" name="name" value="${esc(c.name)}" autocomplete="off"></label>
-        <label class="field"><span>Số điện thoại</span><input class="input" name="phone" type="tel" inputmode="tel" value="${esc(c.phone)}" placeholder="09xx xxx xxx"></label>
-        <div class="field"><span>Chức vụ</span><div class="radio-row" id="titles">${titles.map((t) => `<button type="button" class="chip ${c.title === t ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-          <input class="input" name="title" style="margin-top:8px" value="${esc(c.title)}" placeholder="Hoặc nhập chức vụ khác"></div>
-        <label class="field"><span>Ghi chú</span><textarea class="input" name="note" placeholder="Giờ dễ liên hệ, người thay thế…">${esc(c.note)}</textarea></label>
+      body: `<div class="seg glass" id="cmode" style="margin-bottom:14px"><button data-mode="ok">Có thông tin liên hệ</button><button data-mode="refused">Không xin được</button><span class="thumb"></span></div>
+        <form id="cf" novalidate>
+        <div id="okFields">
+          <label class="field"><span>Họ tên người liên hệ</span><input class="input" name="name" value="${esc(c.name)}" autocomplete="off"></label>
+          <label class="field"><span>Số điện thoại</span><input class="input" name="phone" type="tel" inputmode="tel" value="${esc(c.phone)}" placeholder="09xx xxx xxx"></label>
+          <div class="field"><span>Chức vụ</span><div class="radio-row" id="titles">${titles.map((t) => `<button type="button" class="chip ${c.title === t ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+            <input class="input" name="title" style="margin-top:8px" value="${esc(c.title)}" placeholder="Hoặc nhập chức vụ khác"></div>
+        </div>
+        <div id="noFields" class="hidden">
+          <div class="field"><span>Lý do không xin được</span><div class="radio-row" id="reasons">${reasons.map((t) => `<button type="button" class="chip" data-r="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
+        </div>
+        <label class="field"><span>Ghi chú</span><textarea class="input" name="note" placeholder="Giờ dễ liên hệ, người thay thế…">${c.status === 'refused' ? '' : esc(c.note)}</textarea></label>
         <div class="form-error"></div></form>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="cSave">${ic('check', 'icon-sm')} Lưu liên hệ</button>`
     });
     const f = $('#cf', sh.el);
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    const seg = $('#cmode', sh.el);
+    const setMode = (m) => {
+      mode = m;
+      $$('button', seg).forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+      const on = $('button.on', seg), th = $('.thumb', seg);
+      th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft - 4}px)`;
+      $('#okFields', sh.el).classList.toggle('hidden', m !== 'ok');
+      $('#noFields', sh.el).classList.toggle('hidden', m === 'ok');
+    };
+    $$('button', seg).forEach((b) => (b.onclick = () => { buzz(5); setMode(b.dataset.mode); }));
+    requestAnimationFrame(() => setMode(mode));
     $$('#titles .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); $$('#titles .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); f.title.value = b.dataset.t; }));
+    $$('#reasons .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); $$('#reasons .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); reason = b.dataset.r; }));
     $('#cSave', sh.el).onclick = async (e) => {
       const btn = e.currentTarget, err = $('.form-error', sh.el);
       err.textContent = '';
-      const phone = f.phone.value.replace(/[^\d+]/g, '');
-      if (!f.name.value.trim()) { err.textContent = 'Nhập họ tên người liên hệ'; f.name.focus(); return; }
-      if (!/^(\+?84|0)\d{8,10}$/.test(phone)) { err.textContent = 'Số điện thoại chưa đúng (VD 0901234567)'; f.phone.focus(); return; }
+      let payload;
+      if (mode === 'refused') {
+        if (!reason) { err.textContent = 'Chọn lý do không xin được'; return; }
+        payload = { code: s.code, refused: true, reason, note: f.note.value.trim() };
+      } else {
+        const phone = f.phone.value.replace(/[^\d+]/g, '');
+        if (!f.name.value.trim()) { err.textContent = 'Nhập họ tên người liên hệ'; f.name.focus(); return; }
+        if (!/^(\+?84|0)\d{8,10}$/.test(phone)) { err.textContent = 'Số điện thoại chưa đúng (VD 0901234567)'; f.phone.focus(); return; }
+        payload = { code: s.code, name: f.name.value.trim(), phone, title: f.title.value.trim(), note: f.note.value.trim() };
+      }
       busy(btn, true);
       try {
-        const r = await api('updateContact', { code: s.code, name: f.name.value.trim(), phone, title: f.title.value.trim(), note: f.note.value.trim() });
+        const r = await api('updateContact', payload);
         const before = storeStats(S.boot.stores);
         replaceStore(r.store);
         if (S.details[s.code]) S.details[s.code].store = r.store;
         sh.close();
-        toast('Đã lưu liên hệ');
-        burst(btn);
+        toast(mode === 'refused' ? 'Đã ghi nhận không xin được liên hệ' : 'Đã lưu liên hệ', mode === 'refused' ? 'info' : 'ok');
+        if (mode !== 'refused') burst(btn);
         done && done();
         afterProgressChange(before);
         if (S.tab === 'stores') renderStoreAreaSoft();
@@ -1400,6 +1428,7 @@
     const app = isPog ? stores.filter((s) => s.pog !== 'na') : stores;
     const doneFn = isPog ? (s) => s.pog === 'done' : (s) => s.contact.status === 'done';
     const na = stores.length - app.length;
+    const refused = isPog ? 0 : stores.filter((s) => s.contact.status === 'refused').length;
     const d = app.filter(doneFn).length, t = app.length, p = pct(d, t);
     const R = 52, Cc = 2 * Math.PI * R;
     const u = S.user;
@@ -1432,7 +1461,7 @@
               <circle class="val" cx="60" cy="60" r="${R}" fill="none" stroke="url(#rg)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${Cc}" style="stroke-dashoffset:${Cc}" data-off="${Cc * (1 - p / 100)}"/></svg>
               <div class="c"><div><b data-to="${p}" data-suffix="%">0%</b><small>${d}/${t}</small></div></div></div>
             <div class="ring-side"><h3>${p === 100 ? 'Hoàn thành!' : 'Còn ' + (t - d) + ' cửa hàng'}</h3><p>${p === 100 ? 'Toàn bộ cửa hàng đã cập nhật.' : isPog ? 'chưa có ảnh POG chuẩn' : 'chưa có người liên hệ'}</p>
-              <div class="mini"><div><b class="num">${t}</b>Tổng</div><div><b class="num" style="color:var(--mint)">${d}</b>Đã xong</div><div><b class="num" style="color:var(--coral)">${t - d}</b>Còn lại</div></div></div>
+              <div class="mini ${!isPog && refused ? 'four' : ''}"><div><b class="num">${t}</b>Tổng</div><div><b class="num" style="color:var(--mint)">${d}</b>Đã xong</div><div><b class="num" style="color:var(--coral)">${t - d}</b>Còn lại</div>${!isPog && refused ? `<div><b class="num" style="color:#C2641A">${refused}</b>Không xin được</div>` : ''}</div></div>
           </div>
           ${p < 100 && t ? `<button class="btn btn-soft btn-block" id="goTodo" style="margin-bottom:14px">${ic('store', 'icon-sm')} Xem ${t - d} cửa hàng chưa cập nhật</button>` : ''}
         </div>
@@ -1486,7 +1515,7 @@
     return {
       'Mã điểm bán': s.code, 'Tên điểm bán': s.name, 'Chuỗi': s.chain, 'Phân hạng': s.tier, 'Quận/Huyện': s.district, 'Tỉnh/Thành': s.province,
       'SS': s.ss, 'SR': s.sr, 'KAM': s.kam, 'Người liên hệ': s.contact.name, 'SĐT liên hệ': s.contact.phone, 'Chức vụ': s.contact.title,
-      'Trạng thái liên hệ': s.contact.status === 'done' ? 'Đã cập nhật' : 'Chưa có', 'Cập nhật liên hệ lúc': s.contact.at, 'Người cập nhật': s.contact.by,
+      'Trạng thái liên hệ': s.contact.status === 'done' ? 'Đã cập nhật' : s.contact.status === 'refused' ? 'Không xin được' : 'Chưa có', 'Ghi chú liên hệ': s.contact.note, 'Cập nhật liên hệ lúc': s.contact.at, 'Người cập nhật': s.contact.by,
       'Trạng thái POG': POG_TXT[s.pog] || ''
     };
   }

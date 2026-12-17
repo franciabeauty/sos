@@ -22,12 +22,13 @@
     const ch = chains[i % chains.length], dd = districts[i % districts.length];
     const sr = i % 2 ? people.sr : people.sr2, ss = i % 4 < 2 ? people.ss : people.ss2;
     const done = rnd() < 0.45;
+    const refused = !done && i % 5 === 2;
     STORES.push({
       code: String(200100 + i * 7), name: ch + ' ' + names[i % names.length] + (i > 17 ? ' ' + (i % 3 + 1) : ''), chain: ch, tier: 'ABC'[i % 3], state: 'Active',
       street: (10 + i) + ' ' + names[(i + 3) % names.length], ward: 'Phường ' + (i % 12 + 1), district: dd[0], province: 'Thành phố Hồ Chí Minh',
       lat: dd[1] + (rnd() - 0.5) * 0.03, lng: dd[2] + (rnd() - 0.5) * 0.03, kam: people.kam, ss, sr, srRaw: sr, mcp: sr,
       days: i % 3 === 0 ? [dow] : i % 3 === 1 ? [2, 4, 6] : [3, 5, 7], weeks: [1, 2, 3, 4, 5, 6],
-      contact: done ? { name: 'Chị ' + ['Lan', 'Mai', 'Hương', 'Thảo', 'Ngân'][i % 5], phone: '09' + String(10000000 + i * 1234567).slice(0, 8), title: 'Cửa hàng trưởng', note: '', status: 'done', at: '15/12/2026 10:2' + (i % 10), by: sr } : { name: '', phone: '', title: '', note: '', status: 'none', at: '', by: '' },
+      contact: done ? { name: 'Chị ' + ['Lan', 'Mai', 'Hương', 'Thảo', 'Ngân'][i % 5], phone: '09' + String(10000000 + i * 1234567).slice(0, 8), title: 'Cửa hàng trưởng', note: '', status: 'done', at: '15/12/2026 10:2' + (i % 10), by: sr } : refused ? { name: '', phone: '', title: '', note: 'Không xin được: Chuỗi không cho cung cấp', status: 'refused', at: '16/12/2026 13:41', by: sr } : { name: '', phone: '', title: '', note: '', status: 'none', at: '', by: '' },
       pog: ch === 'Hasaki' ? 'na' : (rnd() < 0.4 ? 'done' : 'todo'), pogNote: ''
     });
   }
@@ -127,7 +128,7 @@
         const s = STORES.find((x) => x.code === b.code);
         if (!canEdit(s)) return no('Bạn không có quyền cập nhật cửa hàng này');
         const d = new Date();
-        s.contact = { name: b.name, phone: b.phone, title: b.title, note: b.note, status: 'done', at: d.toLocaleDateString('vi-VN') + ' ' + d.toTimeString().slice(0, 5), by: me.name };
+        s.contact = b.refused ? { name: '', phone: '', title: '', note: 'Không xin được: ' + b.reason, status: 'refused', at: d.toLocaleDateString('vi-VN'), by: me.name } : { name: b.name, phone: b.phone, title: b.title, note: b.note, status: 'done', at: d.toLocaleDateString('vi-VN') + ' ' + d.toTimeString().slice(0, 5), by: me.name };
         return ok({ store: Object.assign({}, s, { canEdit: true }) });
       }
       if (a === 'uploadFile' || a === 'uploadFinish') {
