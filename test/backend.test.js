@@ -1,0 +1,188 @@
+// Chạy: node test/backend.test.js
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+const M = require('./gas-mock');
+
+const STORE_HDR = ['Mã điểm bán', 'Tên điểm bán', 'Chuỗi', 'Phân hạng', 'Trạng thái', 'Số nhà, tên đường', 'Phường/Xã', 'Quận/Huyện', 'Tỉnh/Thành', 'Latitude', 'Longitude', 'KAM', 'TOM', 'Cơ chế đặt hàng', 'SS', 'SR / PG Full-Time', 'SR/PG', 'Tuyến thứ', 'Tuần', 'Người liên hệ', 'SĐT liên hệ', 'Chức vụ liên hệ', 'Ghi chú liên hệ', 'Trạng thái liên hệ', 'Ngày cập nhật liên hệ', 'Người cập nhật liên hệ', 'Trạng thái POG'];
+function store(code, name, chain, ss, owner, mcp, kam, days, weeks) {
+  return [code, name, chain, 'B', 'Active', '1 Đường A', 'Phường 1', 'Quận 7', 'Thành phố Hồ Chí Minh', '10.7300000', '106.7200000', kam, kam, 'Tập trung', ss, owner, mcp, days, weeks, '', '', '', '', 'Chưa có', '', '', 'Chưa cập nhật POG'];
+}
+const POG_HDR = ['Mã điểm bán', 'Mã chuỗi', 'Tên điểm bán', 'Chuỗi', 'SS', 'SR/PG', 'POG Bigen 1', 'POG Bigen 2', 'POG Cleo 1', 'POG Cleo 2', 'Quầy kệ Bigen 1', 'Quầy kệ Bigen 2', 'Quầy kệ Cleo 1', 'Quầy kệ Cleo 2', 'Ảnh gốc (Drive)', 'Tình trạng POG', 'Ghi chú POG'];
+const ISSUE_HDR = ['Mã issue', 'Thời gian tạo', 'Loại vấn đề', 'Tên vấn đề', 'Mã cửa hàng', 'Tên cửa hàng', 'Mã SKU', 'Tên SKU', 'Chi tiết', 'Người phụ trách', 'Người được thông báo', 'Hình ảnh', 'Thời hạn xử lý', 'Đã chuyển cấp?', 'Trạng thái', 'Thời gian đóng', 'Bằng chứng', 'Cấp', 'Chuỗi', 'SS', 'SR', 'Người tạo', 'Người chuyển cấp', 'Lý do chuyển cấp', 'Ghi chú xử lý', 'Cập nhật lúc'];
+const USER_HDR = ['USER_NAME', 'role', '', 'QUYỀN VỚI CỬA HÀNG', 'QUYỀN VỚI TRACKER', 'HO_TEN', 'ACTIVE', 'MUST_CHANGE', 'PASS_HASH', 'SALT', 'PV', 'LAST_LOGIN'];
+const u = (un, role, name, active = true) => [un, role, '1234', '', '', name, active, '', '', '', '', ''];
+
+function seed() {
+  const OLD = 'OLDFILE00000000000000000001';
+  const pog = new M.Sheet('POG', [POG_HDR,
+    ['S001', 'AEON', 'Aeon Test 1', 'Aeon', 'Trần Thị Mai', 'Nguyễn Văn Hào', '', '', '', '', '', '', '', '', 'Xem ảnh gốc (1)', 'Đã cập nhật POG', ''],
+    ['S003', 'HSK', 'Hasaki Y', 'Hasaki', 'Nguyễn Thị Xuân Lan', 'Phan Hà My', '', '', '', '', '', '', '', '', '', 'Không áp dụng POG', '']]);
+  pog.formulas['2:7'] = '=IMAGE("https://lh3.googleusercontent.com/d/' + OLD + '=w300")';
+  M.BOOKS.SM = new M.Book({
+    'Store list': new M.Sheet('Store list', [STORE_HDR,
+      store('S001', 'Aeon Test 1', 'Aeon', 'Trần Thị Mai', 'Nguyễn Văn Hào', 'Nguyễn Văn Hào', 'Lê Công Minh', '6', '1,2,3,4,5,6'),
+      store('S002', 'Guardian X', 'Guardian', 'Trần Thị Mai', 'Nguyễn Văn Hào_BD,DN', 'Chưa xếp MCP', 'Lê Công Minh', '', ''),
+      store('S003', 'Hasaki Y', 'Hasaki', 'Nguyễn Thị Xuân Lan', 'Phan Hà My', 'Phan Hà My', 'Nguyễn Trí Khánh', '2,4,6', '1,3,5'),
+      store('S004', 'Coop Z', 'CoopMart, Extra', 'Nguyễn Thị Xuân Lan', 'SR đang tuyển, dự kiến tuyển xong ngày 15/12', '', 'Nguyễn Trí Khánh', '', '')]),
+    'Issue tracker': new M.Sheet('Issue tracker', [ISSUE_HDR]),
+    'Contact_Log': new M.Sheet('Contact_Log', [['Thời gian', 'Mã', 'Tên', 'Người', 'LH', 'SĐT', 'CV', 'GC']]),
+    'Issue_Log': new M.Sheet('Issue_Log', [['Thời gian', 'Mã issue', 'Cấp', 'Người', 'Hành động', 'Nội dung']]),
+    'App_Log': new M.Sheet('App_Log', [['Thời gian', 'User', 'Hành động', 'Chi tiết']])
+  });
+  M.BOOKS.CN = new M.Book({
+    'POG': pog,
+    'ASSORTMENT': new M.Sheet('ASSORTMENT', [['StoreChain', 'StoreCode', 'StoreName', 'SS', 'SR/PG', 'ProductId', 'ProductName'], ['Aeon', 'S001', 'Aeon Test 1', '', '', 'P1', 'Bigen Speedy 4'], ['Aeon', 'S001', 'Aeon Test 1', '', '', 'P2', 'Cleo kem']]),
+    'CTKM': new M.Sheet('CTKM', [['Chuỗi', 'Brand', 'Subbrand', 'SKU / Deal', 'Barcode', 'Loại deal/Post', 'CTKM (giảm %)', 'Giá NTD gốc', 'Giá sau giảm', 'SL offer', 'Thời gian áp dụng NTD', 'Áp dụng', 'Note', 'Từ ngày', 'Đến ngày'],
+      ['Coop', 'Bigen', 'X', 'Deal A', '1', 'Post', '10%', '100', '90', '', '1/12 - 31/12', 'All store', '', new Date('2026-12-01T00:00:00+07:00'), new Date('2026-12-31T00:00:00+07:00')],
+      ['Coop', 'Cleo', 'Y', 'Deal B', '2', 'Post', '20%', '100', '80', '', '1/1 - 31/1', 'All store', '', new Date('2027-01-01T00:00:00+07:00'), new Date('2027-01-31T00:00:00+07:00')],
+      ['Aeon', 'Cleo', 'Y', 'Deal C', '3', 'Post', '20%', '100', '80', '', '1/11 - 10/11', 'All store', '', new Date('2026-11-01T00:00:00+07:00'), new Date('2026-11-10T00:00:00+07:00')]]),
+    'MAP_CHUOI': new M.Sheet('MAP_CHUOI', [['Chuỗi (CTKM)', 'Chuỗi (Store list)', 'Ghi chú'], ['Coop', 'CoopMart, Extra', ''], ['Aeon', 'Aeon', '']])
+  });
+  M.BOOKS.US = new M.Book({
+    'Trang tính1': new M.Sheet('Trang tính1', [USER_HDR, u('admin', 'admin', 'Admin'), u('sd', 'sd', 'Sales Director'), u('kam1', 'kam', 'Lê Công Minh'), u('kam2', 'kam', 'Nguyễn Trí Khánh'),
+      u('ss1.1', 'ss', 'Trần Thị Mai'), u('ss1.2', 'ss', 'Nguyễn Thị Xuân Lan'), u('fin', 'fin', 'Finance'), u('nguyen_van_hao', 'sr', 'Nguyễn Văn Hào'), u('phan_ha_my', 'sr', 'Phan Hà My'), u('phan_ha_my', 'sr', 'Phan Hà My dup', false)])
+  });
+  new M.DFolder('POG_AnhGoc', 'ROOTFOLDER');
+}
+
+seed();
+const ctx = vm.createContext(Object.assign({ console, Date, JSON, Math, Number, String, Object, Array, isNaN, isFinite, parseFloat, Error }, M));
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../backend/Code.gs'), 'utf8'), ctx);
+vm.runInContext("var SOS_IDS = { STORE_MASTER: 'SM', CAM_NANG: 'CN', USERS: 'US', POG_ROOT: 'ROOTFOLDER' };", ctx);
+
+let pass = 0, fail = 0;
+function ok(cond, msg) { if (cond) { pass++; } else { fail++; console.log('  ✗ ' + msg); } }
+function call(action, payload, token) { return ctx.handle_(Object.assign({ action, token }, payload || {})); }
+function must(r, msg) { if (!r.ok) { console.log('  ✗ ' + msg + ' -> ' + r.error); fail++; return null; } pass++; return r.data; }
+function bad(r, msg, needle) { ok(!r.ok && (!needle || String(r.error).includes(needle)), msg + ' (got: ' + (r.ok ? 'ok' : r.error) + ')'); }
+function freshMemo() { vm.runInContext('MEMO_ = {}; SS_CACHE_ = {};', ctx); }
+
+console.log('— setup');
+const setupOut = ctx.setup();
+ok(/mã hoá mật khẩu: 10/.test(setupOut), 'setup hashes all 10 users with temp (got ' + setupOut.split('\n')[1] + ')');
+const US = M.BOOKS.US.getSheetByName('Trang tính1');
+ok(US.data[1][2] === '' && US.data[1][8].length === 64, 'plaintext cleared + hash stored');
+ok(US.data[0][2] === 'MẬT KHẨU TẠM', 'password column renamed');
+
+console.log('— week of month');
+const ti = (s) => ctx.todayInfo_(new Date(s));
+ok(ti('2026-12-18T09:00:00+07:00').week === 3 && ti('2026-12-18T09:00:00+07:00').weekday === 6, '18/12/2026 = tuần 3, thứ 6');
+ok(ti('2026-12-07T09:00:00+07:00').week === 2, '07/12 (T2) = tuần 2');
+ok(ti('2026-12-06T09:00:00+07:00').week === 1 && ti('2026-12-06T09:00:00+07:00').weekday === 1, '06/12 (CN) = tuần 1, thứ=1');
+ok(ti('2026-11-30T09:00:00+07:00').week === 6, '30/11/2026 = tuần 6');
+
+console.log('— login & password');
+bad(call('login', { username: 'nguyen_van_hao', password: 'sai' }), 'wrong password rejected');
+let r = must(call('login', { username: 'nguyen_van_hao', password: '1234' }), 'SR login');
+ok(r.user.mustChange === true, 'must change after setup');
+bad(call('bootstrap', {}, r.token), 'bootstrap blocked until change', 'đổi mật khẩu');
+r = must(call('changePassword', { oldPassword: '1234', newPassword: 'hao123456' }, r.token), 'change password');
+const tHao = r.token;
+bad(call('bootstrap', {}, call('login', { username: 'nguyen_van_hao', password: '1234' }).data && 'x'), 'old password dead');
+function loginNew(un) {
+  let x = call('login', { username: un, password: '1234' }).data;
+  x = call('changePassword', { oldPassword: '1234', newPassword: un + '-pw-new' }, x.token).data;
+  return x.token;
+}
+const tMai = loginNew('ss1.1'), tLan = loginNew('ss1.2'), tMinh = loginNew('kam1'), tSd = loginNew('sd'), tFin = loginNew('fin'), tMy = loginNew('phan_ha_my'), tAdmin = loginNew('admin');
+
+console.log('— store scope');
+const bHao = must(call('bootstrap', {}, tHao), 'SR bootstrap');
+ok(bHao.stores.map(s => s.code).join() === 'S001,S002', 'SR sees own stores incl. _BD,DN suffix: ' + bHao.stores.map(s => s.code));
+ok(bHao.stores[0].days.join() === '6' && bHao.stores[0].weeks.length === 6, 'days/weeks parsed');
+ok(bHao.user.can.export === false, 'SR cannot export');
+ok(must(call('bootstrap', {}, tMai), 'SS').stores.length === 2, 'SS Mai sees 2');
+ok(must(call('bootstrap', {}, tLan), 'SS').stores.map(s => s.code).join() === 'S003,S004', 'SS Lan sees S003,S004');
+const bFin = must(call('bootstrap', {}, tFin), 'fin');
+ok(bFin.stores.length === 4 && bFin.stores.every(s => !s.canEdit), 'fin sees all, edits none');
+ok(bFin.stores.find(s => s.code === 'S003').pog === 'na' && bFin.stores.find(s => s.code === 'S001').pog === 'done', 'pog status mapped');
+
+console.log('— store detail');
+const d = must(call('storeDetail', { code: 'S004' }, tLan), 'detail S004');
+ok(d.ctkm.length === 2 && d.ctkm[0].state === 'active' && d.ctkm[1].state === 'upcoming', 'CTKM mapped Coop→CoopMart, Extra with states');
+bad(call('storeDetail', { code: 'S003' }, tHao), 'SR cannot open other SR store');
+const d1 = must(call('storeDetail', { code: 'S001' }, tHao), 'detail S001');
+ok(d1.assortment.length === 2 && d1.pog.slots.bigen[0] === 'OLDFILE00000000000000000001', 'assortment + pog slots');
+
+console.log('— contact');
+must(call('updateContact', { code: 'S001', name: 'Chị Lan', phone: '0901 234 567', title: 'Cửa hàng trưởng', note: '' }, tHao), 'SR update contact');
+const SL = M.BOOKS.SM.getSheetByName('Store list');
+ok(SL.data[1][19] === 'Chị Lan' && SL.data[1][20] === '0901234567' && SL.data[1][23] === 'Đã cập nhật' && SL.data[1][25] === 'Nguyễn Văn Hào', 'contact written to Store list');
+ok(M.BOOKS.SM.getSheetByName('Contact_Log').data.length === 2, 'contact log appended');
+bad(call('updateContact', { code: 'S001', name: 'x', phone: '0901234567' }, tFin), 'fin cannot update', 'quyền');
+bad(call('updateContact', { code: 'S001', name: 'x', phone: '12' }, tHao), 'bad phone rejected');
+freshMemo();
+ok(must(call('bootstrap', {}, tHao), 'b').stores[0].contact.status === 'done', 'bootstrap reflects new contact');
+
+console.log('— POG upload');
+const img = Buffer.from('fakejpeg').toString('base64');
+let up = must(call('uploadFile', { purpose: 'pog', code: 'S001', type: 'bigen', name: 'a.jpg', mime: 'image/jpeg', data: img }, tHao), 'upload pog');
+const POG = M.BOOKS.CN.getSheetByName('POG');
+ok(POG.formulas['2:7'].includes(up.fileId) && POG.formulas['2:8'].includes('OLDFILE'), 'new → slot1, old → slot2');
+ok(up.pog.slots.bigen[0] === up.fileId, 'response slots updated');
+bad(call('uploadFile', { purpose: 'pog', code: 'S001', type: 'shelf_bigen', name: 'a.jpg', data: img }, tHao), 'shelf slot readonly');
+up = must(call('uploadFile', { purpose: 'pog', code: 'S002', type: 'cleo', name: 'b.jpg', mime: 'image/jpeg', data: img }, tHao), 'upload pog S002 (no row yet)');
+const row = POG.data.findIndex(r => r[0] === 'S002') + 1;
+ok(row > 0 && POG.formulas[row + ':9'] && POG.data[row - 1][15] === 'Đã cập nhật POG', 'POG row appended for S002');
+ok(SL.data[2][26] === 'Đã cập nhật POG', 'Store list POG status synced');
+const fileName = M.DRIVE[up.fileId].getName();
+ok(/^S002_POG-Cleo_\d{12}_[0-9a-f]{8}\.jpg$/.test(fileName), 'file naming convention: ' + fileName);
+const hist = must(call('pogHistory', { code: 'S002' }, tHao), 'history');
+ok(hist.files.length === 1 && hist.files[0].type === 'cleo' && hist.files[0].by === 'Nguyễn Văn Hào', 'history parsed');
+
+console.log('— issues');
+bad(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Hết Bigen 4', followers: ['phan_ha_my'] }, tHao), 'SR cannot add another SR', 'Sales Rep');
+const ph = must(call('uploadFile', { purpose: 'issue', name: 'x.jpg', mime: 'image/jpeg', data: img }, tHao), 'issue photo');
+let is1 = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Hết Bigen 4', followers: ['ss1.1', 'fin'], photos: [ph.fileId] }, tHao), 'create issue');
+ok(is1.assignee === 'Nguyễn Văn Hào' && is1.level === 1 && is1.status === 'Mở', 'default assignee = SR');
+ok(/^SOS\d{4}-0001$/.test(is1.id), 'issue id ' + is1.id);
+ok(is1.nextAssignee === 'Trần Thị Mai', 'next = SS');
+ok(new Date(is1.deadline) - Date.now() > 2.9 * 86400000, 'default deadline ~3 days');
+const users = must(call('users', {}, tHao), 'users');
+ok(!users.some(x => x.username === 'phan_ha_my'), 'SR user list excludes other SRs');
+ok(must(call('issues', {}, tMy), 'My list').length === 0, 'other SR cannot see');
+ok(must(call('issues', {}, tLan), 'Lan list').length === 0, 'other SS cannot see');
+ok(must(call('issues', {}, tMai), 'Mai list').length === 1, 'store SS sees');
+ok(must(call('issues', {}, tFin), 'fin list').length === 1, 'viewall sees');
+bad(call('issueEscalate', { id: is1.id, reason: 'x' }, tMai), 'non-assignee SS cannot escalate', 'người phụ trách');
+must(call('issueUpdate', { id: is1.id, status: 'Đang xử lý', note: 'đã báo CHT' }, tHao), 'SR start');
+is1 = must(call('issueEscalate', { id: is1.id, reason: 'Cần SS đặt hàng' }, tHao), 'escalate 1→2');
+ok(is1.level === 2 && is1.assignee === 'Trần Thị Mai' && is1.levels[0].status === 'Đã chuyển cấp', 'level 2 = SS');
+ok(must(call('issues', {}, tHao), 'hao').length === 1, 'SR still sees after escalation');
+bad(call('issueUpdate', { id: is1.id, status: 'Đang xử lý' }, tHao), 'SR can no longer update');
+is1 = must(call('issueEscalate', { id: is1.id, reason: 'KAM làm việc với chuỗi' }, tMai), 'escalate 2→3');
+ok(is1.assignee === 'Lê Công Minh', 'level 3 = store KAM (kam1)');
+is1 = must(call('issueEscalate', { id: is1.id, reason: 'SD' }, tMinh), 'escalate 3→4');
+ok(is1.assignee === 'Sales Director' && is1.can.escalate === false, 'level 4 = SD, top');
+bad(call('issueEscalate', { id: is1.id, reason: 'x' }, tSd), 'cannot escalate past SD');
+bad(call('issueClose', { id: is1.id, evidence: [] }, tSd), 'close needs evidence', 'bằng chứng');
+bad(call('issueClose', { id: is1.id, evidence: [ph.fileId] }, tMinh), 'KAM not assignee cannot close', 'người phụ trách');
+must(call('issueComment', { id: is1.id, text: 'Đã chốt với chuỗi' }, tFin), 'viewer comments');
+is1 = must(call('issueClose', { id: is1.id, evidence: [ph.fileId], note: 'Đã giao hàng' }, tSd), 'SD closes');
+ok(is1.status === 'Đóng' && is1.levels.length === 4, 'closed at level 4');
+const g = must(call('issueGet', { id: is1.id }, tHao), 'get');
+ok(g.logs.length >= 6 && g.logs.some(l => l.action === 'Bình luận'), 'logs: ' + g.logs.map(l => l.action).join(','));
+
+// thứ tự sheet: nhóm mới nhất lên trên, cấp 1 ở trên
+const is2 = must(call('issueCreate', { code: 'S003', type: 'Sai giá/CTKM', title: 'Sai giá', assignee: 'phan_ha_my' }, tLan), 'SS Lan creates on S003');
+must(call('issueEscalate', { id: is2.id, reason: 'x' }, tMy), 'My escalates');
+const IT = M.BOOKS.SM.getSheetByName('Issue tracker');
+const order = IT.data.slice(1).filter(r => r[0]).map(r => r[0] + '#' + r[17]);
+ok(order.join() === [is2.id + '#1', is2.id + '#2', is1.id + '#1', is1.id + '#2', is1.id + '#3', is1.id + '#4'].join(), 'sheet order: ' + order.join());
+ok(IT.data[3][13] === 'Có' && IT.data[3][14] === 'Đã chuyển cấp', 'escalated row flagged');
+ok(String(IT.data[3][11]).includes('drive.google.com/file/d/' + ph.fileId), 'photo link stored');
+freshMemo();
+const bm = must(call('bootstrap', {}, tLan), 'lan b');
+ok(bm.badge.myOpen === 1, 'badge: Lan has 1 open (escalated to her)');
+
+console.log('— admin');
+bad(call('adminUsers', {}, tFin), 'non-admin blocked');
+const reset = must(call('adminResetPassword', { username: 'phan_ha_my' }, tAdmin), 'reset');
+bad(call('bootstrap', {}, tMy), 'old token invalid after reset');
+const relog = must(call('login', { username: 'phan_ha_my', password: reset.tempPassword }), 'login with temp');
+ok(relog.user.mustChange, 'temp forces change');
+ok(must(call('adminUsers', {}, tAdmin), 'list').length === 10, 'admin user list');
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

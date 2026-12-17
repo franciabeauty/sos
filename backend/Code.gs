@@ -1,0 +1,1303 @@
+/**
+ * SOS API — Zone 1 (HCM) sales team
+ * Google Apps Script Web App. Front-end chạy trên GitHub Pages, gọi vào đây bằng POST (text/plain JSON).
+ *
+ * ID các file đặt trong Config.gs (KHÔNG đưa lên GitHub):
+ *   var SOS_IDS = { STORE_MASTER: '...', CAM_NANG: '...', USERS: '...', POG_ROOT: '...' };
+ *
+ * Lần đầu: chạy hàm setup() trong trình chỉnh sửa để cấp quyền + mã hoá mật khẩu + tạo folder ảnh issue.
+ */
+
+var TZ = 'Asia/Ho_Chi_Minh';
+var TOKEN_DAYS = 30;
+var CACHE_TTL = 300;          // 5 phút
+var HASH_ROUNDS = 200;
+var DEFAULT_DEADLINE_DAYS = 3;
+var CHUNK_BYTES = 8 * 1024 * 1024;
+
+var SH = {
+  STORES: 'Store list', ISSUES: 'Issue tracker', CONFIG: 'Config',
+  CONTACT_LOG: 'Contact_Log', ISSUE_LOG: 'Issue_Log', APP_LOG: 'App_Log',
+  USERS: 'Trang tính1',
+  ASSORT: 'ASSORTMENT', CTKM: 'CTKM', POG: 'POG', MAP_CHUOI: 'MAP_CHUOI'
+};
+
+var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', fin: 'viewall', audit: 'viewall', hr: 'viewall', ss: 'ss', sr: 'sr' };
+var ROLE_LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
+var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
+
+var ST = { OPEN: 'Mở', DOING: 'Đang xử lý', ESC: 'Đã chuyển cấp', CLOSED: 'Đóng' };
+var ISSUE_TYPES = ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Khác'];
+var POG_DONE = 'Đã cập nhật POG', POG_TODO = 'Chưa cập nhật POG', POG_NA = 'Không áp dụng POG';
+var CONTACT_DONE = 'Đã cập nhật', CONTACT_NONE = 'Chưa có';
+
+var POG_TYPES = {
+  bigen:       { label: 'POG Bigen',     file: 'POG-Bigen',    cols: ['POG Bigen 1', 'POG Bigen 2'] },
+  cleo:        { label: 'POG Cleo',      file: 'POG-Cleo',     cols: ['POG Cleo 1', 'POG Cleo 2'] },
+  shelf_bigen: { label: 'Quầy kệ Bigen', file: 'QuayKe-Bigen', cols: ['Quầy kệ Bigen 1', 'Quầy kệ Bigen 2'], readonly: true },
+  shelf_cleo:  { label: 'Quầy kệ Cleo',  file: 'QuayKe-Cleo',  cols: ['Quầy kệ Cleo 1', 'Quầy kệ Cleo 2'], readonly: true }
+};
+var FILE_TO_TYPE = { 'POG-Bigen': 'bigen', 'POG-Cleo': 'cleo', 'QuayKe-Bigen': 'shelf_bigen', 'QuayKe-Cleo': 'shelf_cleo', 'QuayKe': 'shelf' };
+
+// Cột trong Store list (theo tên header)
+var C = {
+  code: 'Mã điểm bán', name: 'Tên điểm bán', chain: 'Chuỗi', tier: 'Phân hạng', state: 'Trạng thái',
+  street: 'Số nhà, tên đường', ward: 'Phường/Xã', district: 'Quận/Huyện', province: 'Tỉnh/Thành',
+  lat: 'Latitude', lng: 'Longitude', kam: 'KAM', tom: 'TOM', order: 'Cơ chế đặt hàng',
+  ss: 'SS', owner: 'SR / PG Full-Time', mcp: 'SR/PG', days: 'Tuyến thứ', weeks: 'Tuần',
+  ctName: 'Người liên hệ', ctPhone: 'SĐT liên hệ', ctTitle: 'Chức vụ liên hệ', ctNote: 'Ghi chú liên hệ',
+  ctStatus: 'Trạng thái liên hệ', ctAt: 'Ngày cập nhật liên hệ', ctBy: 'Người cập nhật liên hệ', pog: 'Trạng thái POG'
+};
+
+// Cột trong Issue tracker
+var IC = {
+  id: 'Mã issue', created: 'Thời gian tạo', type: 'Loại vấn đề', title: 'Tên vấn đề', code: 'Mã cửa hàng',
+  store: 'Tên cửa hàng', sku: 'Mã SKU', skuName: 'Tên SKU', detail: 'Chi tiết', assignee: 'Người phụ trách',
+  followers: 'Người được thông báo', photos: 'Hình ảnh', deadline: 'Thời hạn xử lý', escalated: 'Đã chuyển cấp?',
+  status: 'Trạng thái', closedAt: 'Thời gian đóng', evidence: 'Bằng chứng', level: 'Cấp', chain: 'Chuỗi',
+  ss: 'SS', sr: 'SR', creator: 'Người tạo', escBy: 'Người chuyển cấp', escReason: 'Lý do chuyển cấp',
+  note: 'Ghi chú xử lý', updatedAt: 'Cập nhật lúc'
+};
+
+/* ============================== ROUTER ============================== */
+
+var ROUTES = {
+  ping:               { pub: true, fn: function () { return { time: new Date().toISOString() }; } },
+  login:              { pub: true, fn: apiLogin_ },
+  changePassword:     { fn: apiChangePassword_, mustOk: true },
+  me:                 { fn: function (ctx) { return publicUser_(ctx.user); }, mustOk: true },
+  bootstrap:          { fn: apiBootstrap_ },
+  refresh:            { fn: apiRefresh_ },
+  storeDetail:        { fn: apiStoreDetail_ },
+  pogHistory:         { fn: apiPogHistory_ },
+  updateContact:      { fn: apiUpdateContact_ },
+  uploadFile:         { fn: apiUploadFile_ },
+  uploadInit:         { fn: apiUploadInit_ },
+  uploadChunk:        { fn: apiUploadChunk_ },
+  uploadFinish:       { fn: apiUploadFinish_ },
+  issues:             { fn: apiIssues_ },
+  issueGet:           { fn: apiIssueGet_ },
+  issueCreate:        { fn: apiIssueCreate_ },
+  issueUpdate:        { fn: apiIssueUpdate_ },
+  issueComment:       { fn: apiIssueComment_ },
+  issueEscalate:      { fn: apiIssueEscalate_ },
+  issueClose:         { fn: apiIssueClose_ },
+  issueFollow:        { fn: apiIssueFollow_ },
+  users:              { fn: apiUsers_ },
+  adminUsers:         { fn: apiAdminUsers_ },
+  adminResetPassword: { fn: apiAdminResetPassword_ }
+};
+
+function doGet() {
+  return json_({ ok: true, app: 'SOS API', time: new Date().toISOString() });
+}
+
+function doPost(e) {
+  var req = {};
+  try {
+    req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (x) {
+    return json_({ ok: false, error: 'Dữ liệu gửi lên không hợp lệ' });
+  }
+  return json_(handle_(req));
+}
+
+function handle_(req) {
+  try {
+    var route = ROUTES[String(req.action || '')];
+    if (!route) throw uerr_('Không rõ thao tác: ' + req.action);
+    var ctx = { req: req };
+    if (!route.pub) ctx.user = auth_(req.token, route.mustOk);
+    return { ok: true, data: route.fn(ctx, req) };
+  } catch (err) {
+    if (!err || !err.userMsg) {
+      try { log_('system', 'ERROR ' + req.action, String((err && err.stack) || err)); } catch (x) {}
+    }
+    return { ok: false, error: (err && err.userMsg) || ('Lỗi hệ thống: ' + ((err && err.message) || err)), code: (err && err.code) || '' };
+  }
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function uerr_(msg, code) {
+  var e = new Error(msg);
+  e.userMsg = msg;
+  e.code = code || '';
+  return e;
+}
+
+/* ============================== HELPERS ============================== */
+
+function ids_() {
+  if (typeof SOS_IDS === 'undefined') throw new Error('Thiếu Config.gs (SOS_IDS)');
+  return SOS_IDS;
+}
+var SS_CACHE_ = {};
+function book_(key) {
+  if (!SS_CACHE_[key]) SS_CACHE_[key] = SpreadsheetApp.openById(ids_()[key]);
+  return SS_CACHE_[key];
+}
+function sheet_(key, name) {
+  var sh = book_(key).getSheetByName(name);
+  if (!sh) throw new Error('Không tìm thấy sheet ' + name);
+  return sh;
+}
+function headerMap_(row) {
+  var m = {};
+  for (var i = 0; i < row.length; i++) {
+    var k = String(row[i] || '').trim();
+    if (k && m[k] === undefined) m[k] = i;
+  }
+  return m;
+}
+function col_(H, name, required) {
+  if (H[name] === undefined) {
+    if (required === false) return -1;
+    throw new Error('Thiếu cột "' + name + '"');
+  }
+  return H[name];
+}
+function norm_(s) {
+  return String(s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+function cleanPerson_(s) {
+  // "Nguyễn Văn Hào_BD,DN" -> "Nguyễn Văn Hào"
+  return String(s || '').split('_')[0].trim();
+}
+function eqName_(a, b) {
+  return !!a && !!b && norm_(cleanPerson_(a)) === norm_(cleanPerson_(b));
+}
+function str_(v) {
+  return v === null || v === undefined ? '' : String(v).trim();
+}
+function nums_(s) {
+  return String(s || '').split(/[^0-9]+/).filter(function (x) { return x !== ''; }).map(Number);
+}
+function fmt_(d, p) {
+  return d ? Utilities.formatDate(d, TZ, p || 'dd/MM/yyyy HH:mm') : '';
+}
+function iso_(d) {
+  return d instanceof Date && !isNaN(d) ? d.toISOString() : '';
+}
+function addDays_(d, n) {
+  return new Date(d.getTime() + n * 86400000);
+}
+function parseDate_(v) {
+  if (!v) return null;
+  if (v instanceof Date) return isNaN(v) ? null : v;
+  var d = new Date(v);
+  return isNaN(d) ? null : d;
+}
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+function todayInfo_(now) {
+  now = now || new Date();
+  var u = Number(Utilities.formatDate(now, TZ, 'u'));      // 1=Thứ 2 ... 7=CN
+  var weekday = u === 7 ? 1 : u + 1;                       // CN=1, T2=2 ... T7=7
+  var day = Number(Utilities.formatDate(now, TZ, 'd'));
+  var firstMon0 = (u - 1 - ((day - 1) % 7) + 7) % 7;       // thứ của ngày 1 (T2=0)
+  var week = Math.floor((day - 1 + firstMon0) / 7) + 1;   // tuần lịch, bắt đầu thứ 2
+  return { weekday: weekday, week: week, date: Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), now: now.toISOString() };
+}
+function driveIdFrom_(s) {
+  var m = String(s || '').match(/(?:\/d\/|[?&]id=|file\/d\/)([\w-]{20,})/);
+  return m ? m[1] : '';
+}
+function idsFromCell_(s) {
+  return String(s || '').split(/[\n,; ]+/).map(driveIdFrom_).filter(function (x) { return x; });
+}
+function fileLink_(id) {
+  return 'https://drive.google.com/file/d/' + id + '/view';
+}
+function imageFormula_(id) {
+  return '=IMAGE("https://lh3.googleusercontent.com/d/' + id + '=w300")';
+}
+function log_(who, action, detail) {
+  try {
+    sheet_('STORE_MASTER', SH.APP_LOG).appendRow([new Date(), who, action, String(detail || '').slice(0, 1000)]);
+  } catch (e) {}
+}
+
+/* ---------- cache (gzip + chia khúc để vượt giới hạn 100KB/khoá) ---------- */
+
+function cacheGet_(key) {
+  try {
+    var c = CacheService.getScriptCache();
+    var n = c.get(key + ':n');
+    if (!n) return null;
+    var keys = [];
+    for (var i = 0; i < Number(n); i++) keys.push(key + ':' + i);
+    var parts = c.getAll(keys), s = '';
+    for (i = 0; i < keys.length; i++) {
+      if (parts[keys[i]] == null) return null;
+      s += parts[keys[i]];
+    }
+    var blob = Utilities.newBlob(Utilities.base64Decode(s), 'application/x-gzip', 'c.gz');
+    return JSON.parse(Utilities.ungzip(blob).getDataAsString('UTF-8'));
+  } catch (e) {
+    return null;
+  }
+}
+function cachePut_(key, obj, ttl) {
+  try {
+    var gz = Utilities.gzip(Utilities.newBlob(JSON.stringify(obj), 'application/json', 'c.json'));
+    var s = Utilities.base64Encode(gz.getBytes());
+    var size = 90000, n = Math.ceil(s.length / size), m = {};
+    for (var i = 0; i < n; i++) m[key + ':' + i] = s.substr(i * size, size);
+    m[key + ':n'] = String(n);
+    CacheService.getScriptCache().putAll(m, ttl || CACHE_TTL);
+  } catch (e) {}
+}
+var MEMO_ = {};
+function cacheDel_(keys) {
+  keys.forEach(function (k) { delete MEMO_[k]; });
+  try { CacheService.getScriptCache().removeAll(keys.map(function (k) { return k + ':n'; })); } catch (e) {}
+}
+function cached_(key, builder, ttl) {
+  if (MEMO_[key]) return MEMO_[key];
+  var v = cacheGet_(key);
+  if (!v) {
+    v = builder();
+    cachePut_(key, v, ttl);
+  }
+  MEMO_[key] = v;
+  return v;
+}
+
+/* ============================== AUTH ============================== */
+
+function secret_() {
+  var p = PropertiesService.getScriptProperties();
+  var s = p.getProperty('TOKEN_SECRET');
+  if (!s) {
+    s = Utilities.getUuid() + Utilities.getUuid();
+    p.setProperty('TOKEN_SECRET', s);
+  }
+  return s;
+}
+function hex_(bytes) {
+  return bytes.map(function (b) { var v = (b < 0 ? b + 256 : b).toString(16); return v.length === 1 ? '0' + v : v; }).join('');
+}
+function hashPw_(pw, salt) {
+  var h = salt + ':' + pw;
+  for (var i = 0; i < HASH_ROUNDS; i++) {
+    h = hex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + ':' + salt, Utilities.Charset.UTF_8));
+  }
+  return h;
+}
+function sign_(payload) {
+  var body = Utilities.base64EncodeWebSafe(JSON.stringify(payload), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  var sig = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(body, secret_())).replace(/=+$/, '');
+  return body + '.' + sig;
+}
+function verify_(token) {
+  var parts = String(token || '').split('.');
+  if (parts.length !== 2) return null;
+  var sig = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(parts[0], secret_())).replace(/=+$/, '');
+  if (sig !== parts[1]) return null;
+  try {
+    var pad = parts[0] + '==='.slice((parts[0].length + 3) % 4);
+    return JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(pad)).getDataAsString('UTF-8'));
+  } catch (e) {
+    return null;
+  }
+}
+
+function readUsers_() {
+  var sh = sheet_('USERS', SH.USERS);
+  var v = sh.getDataRange().getValues();
+  var H = headerMap_(v[0]);
+  var pwCol = H['MẬT KHẨU TẠM'] !== undefined ? H['MẬT KHẨU TẠM'] : 2;
+  var list = [];
+  for (var i = 1; i < v.length; i++) {
+    var r = v[i];
+    var un = str_(r[H['USER_NAME']]);
+    if (!un) continue;
+    var role = str_(r[H['role']]).toLowerCase();
+    var act = r[H['ACTIVE']];
+    var must = r[H['MUST_CHANGE']];
+    list.push({
+      row: i + 1,
+      username: un,
+      role: role,
+      group: ROLE_GROUP[role] || 'none',
+      name: str_(r[H['HO_TEN']]) || un,
+      active: !(act === false || String(act).toUpperCase() === 'FALSE'),
+      mustChange: must === true || String(must).toUpperCase() === 'TRUE',
+      hash: str_(r[H['PASS_HASH']]),
+      salt: str_(r[H['SALT']]),
+      pv: Number(r[H['PV']] || 0),
+      temp: str_(r[pwCol]),
+      lastLogin: r[H['LAST_LOGIN']] instanceof Date ? fmt_(r[H['LAST_LOGIN']]) : str_(r[H['LAST_LOGIN']])
+    });
+  }
+  return { sheet: sh, H: H, pwCol: pwCol, list: list };
+}
+function usersCached_() {
+  return cached_('users', function () {
+    return readUsers_().list.map(function (u) {
+      return { username: u.username, role: u.role, group: u.group, name: u.name, active: u.active, mustChange: u.mustChange, pv: u.pv };
+    });
+  }, 120);
+}
+function findUser_(list, username) {
+  var k = norm_(username);
+  for (var i = 0; i < list.length; i++) if (norm_(list[i].username) === k && list[i].active) return list[i];
+  return null;
+}
+function userByName_(list, name, role) {
+  for (var i = 0; i < list.length; i++) {
+    var u = list[i];
+    if (u.active && eqName_(u.name, name) && (!role || u.role === role)) return u;
+  }
+  return null;
+}
+function publicUser_(u) {
+  return {
+    username: u.username, name: u.name, role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role, group: u.group,
+    mustChange: !!u.mustChange,
+    can: {
+      editAllStores: u.group === 'full',
+      editOwnStores: u.group === 'full' || u.group === 'ss' || u.group === 'sr',
+      export: u.group !== 'sr',
+      admin: u.role === 'admin',
+      editAllIssues: u.group === 'full'
+    }
+  };
+}
+
+function auth_(token, mustOk) {
+  var p = verify_(token);
+  if (!p || !p.u) throw uerr_('Phiên đăng nhập không hợp lệ, vui lòng đăng nhập lại', 'AUTH');
+  if (p.exp < Date.now()) throw uerr_('Phiên đăng nhập đã hết hạn', 'AUTH');
+  var u = findUser_(usersCached_(), p.u);
+  if (!u || Number(u.pv) !== Number(p.pv)) throw uerr_('Tài khoản đã thay đổi, vui lòng đăng nhập lại', 'AUTH');
+  if (u.mustChange && !mustOk) throw uerr_('Bạn cần đổi mật khẩu trước khi dùng', 'MUST_CHANGE');
+  return u;
+}
+
+function setUserCells_(U, row, values) {
+  Object.keys(values).forEach(function (k) {
+    var c = k === '__temp' ? U.pwCol : U.H[k];
+    if (c === undefined) return;
+    U.sheet.getRange(row, c + 1).setValue(values[k]);
+  });
+  cacheDel_(['users']);
+}
+
+function apiLogin_(ctx, req) {
+  var username = str_(req.username), pw = String(req.password || '');
+  if (!username || !pw) throw uerr_('Nhập tên đăng nhập và mật khẩu');
+  var cache = CacheService.getScriptCache();
+  var failKey = 'fail:' + norm_(username);
+  var fails = Number(cache.get(failKey) || 0);
+  if (fails >= 6) throw uerr_('Đăng nhập sai quá nhiều lần. Thử lại sau 10 phút.');
+
+  return withLock_(function () {
+    var U = readUsers_();
+    var u = findUser_(U.list, username);
+    var ok = false;
+    if (u) {
+      if (u.temp && pw === u.temp) {
+        // mật khẩu tạm (admin đặt) -> mã hoá, bắt đổi
+        var salt = Utilities.getUuid();
+        u.pv = u.pv + 1;
+        u.mustChange = true;
+        setUserCells_(U, u.row, { PASS_HASH: hashPw_(pw, salt), SALT: salt, __temp: '', MUST_CHANGE: true, PV: u.pv });
+        ok = true;
+      } else if (u.hash && u.salt && hashPw_(pw, u.salt) === u.hash) {
+        ok = true;
+      }
+    }
+    if (!ok) {
+      cache.put(failKey, String(fails + 1), 600);
+      throw uerr_('Sai tên đăng nhập hoặc mật khẩu');
+    }
+    cache.remove(failKey);
+    setUserCells_(U, u.row, { LAST_LOGIN: new Date() });
+    log_(u.username, 'login', '');
+    return { token: sign_({ u: u.username, pv: u.pv, exp: Date.now() + TOKEN_DAYS * 86400000 }), user: publicUser_(u) };
+  });
+}
+
+function apiChangePassword_(ctx, req) {
+  var oldPw = String(req.oldPassword || ''), newPw = String(req.newPassword || '');
+  if (newPw.length < 6) throw uerr_('Mật khẩu mới tối thiểu 6 ký tự');
+  if (newPw === oldPw) throw uerr_('Mật khẩu mới phải khác mật khẩu cũ');
+  return withLock_(function () {
+    var U = readUsers_();
+    var u = findUser_(U.list, ctx.user.username);
+    if (!u || !u.hash || hashPw_(oldPw, u.salt) !== u.hash) throw uerr_('Mật khẩu hiện tại không đúng');
+    var salt = Utilities.getUuid();
+    u.pv = u.pv + 1;
+    setUserCells_(U, u.row, { PASS_HASH: hashPw_(newPw, salt), SALT: salt, MUST_CHANGE: false, PV: u.pv, __temp: '' });
+    u.mustChange = false;
+    log_(u.username, 'changePassword', '');
+    return { token: sign_({ u: u.username, pv: u.pv, exp: Date.now() + TOKEN_DAYS * 86400000 }), user: publicUser_(u) };
+  });
+}
+
+function apiAdminUsers_(ctx) {
+  if (ctx.user.role !== 'admin') throw uerr_('Chỉ admin');
+  return readUsers_().list.map(function (u) {
+    return { username: u.username, name: u.name, role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role, active: u.active, mustChange: u.mustChange, lastLogin: u.lastLogin, hasTemp: !!u.temp };
+  });
+}
+
+function apiAdminResetPassword_(ctx, req) {
+  if (ctx.user.role !== 'admin') throw uerr_('Chỉ admin');
+  var alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  var temp = '';
+  for (var i = 0; i < 8; i++) temp += alphabet.charAt(Math.floor(Math.random() * alphabet.length));
+  return withLock_(function () {
+    var U = readUsers_();
+    var u = findUser_(U.list, req.username);
+    if (!u) throw uerr_('Không tìm thấy user');
+    setUserCells_(U, u.row, { __temp: temp, PASS_HASH: '', SALT: '', MUST_CHANGE: true, PV: u.pv + 1 });
+    log_(ctx.user.username, 'resetPassword', u.username);
+    return { username: u.username, tempPassword: temp };
+  });
+}
+
+function apiUsers_(ctx) {
+  var me = ctx.user;
+  return usersCached_().filter(function (u) {
+    if (!u.active || u.group === 'none') return false;
+    if (me.role === 'sr' && u.role === 'sr' && u.username !== me.username) return false; // SR không chọn SR khác
+    return true;
+  }).map(function (u) {
+    return { username: u.username, name: u.name, role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role };
+  });
+}
+
+/* ============================== STORES ============================== */
+
+function readStores_() {
+  return cached_('stores', function () {
+    var v = sheet_('STORE_MASTER', SH.STORES).getDataRange().getDisplayValues();
+    var H = headerMap_(v[0]);
+    var g = function (r, k) { var c = H[C[k]]; return c === undefined ? '' : str_(r[c]); };
+    var out = [];
+    for (var i = 1; i < v.length; i++) {
+      var r = v[i];
+      var code = g(r, 'code');
+      if (!code) continue;
+      var lat = parseFloat(g(r, 'lat').replace(',', '.'));
+      var lng = parseFloat(g(r, 'lng').replace(',', '.'));
+      out.push({
+        code: code, name: g(r, 'name'), chain: g(r, 'chain'), tier: g(r, 'tier'), state: g(r, 'state'),
+        street: g(r, 'street'), ward: g(r, 'ward'), district: g(r, 'district'), province: g(r, 'province'),
+        lat: isFinite(lat) ? lat : null, lng: isFinite(lng) ? lng : null,
+        kam: g(r, 'kam'), ss: g(r, 'ss'), srRaw: g(r, 'owner'), sr: cleanPerson_(g(r, 'owner')), mcp: cleanPerson_(g(r, 'mcp')),
+        days: nums_(g(r, 'days')), weeks: nums_(g(r, 'weeks')),
+        contact: {
+          name: g(r, 'ctName'), phone: g(r, 'ctPhone'), title: g(r, 'ctTitle'), note: g(r, 'ctNote'),
+          status: g(r, 'ctStatus') === CONTACT_DONE ? 'done' : 'none', at: g(r, 'ctAt'), by: g(r, 'ctBy')
+        }
+      });
+    }
+    return out;
+  });
+}
+
+function readPog_() {
+  return cached_('pog', function () {
+    var sh = sheet_('CAM_NANG', SH.POG);
+    var rng = sh.getDataRange();
+    var v = rng.getDisplayValues();
+    var f = rng.getFormulas();
+    var H = headerMap_(v[0]);
+    var map = {};
+    for (var i = 1; i < v.length; i++) {
+      var code = str_(v[i][H['Mã điểm bán']]);
+      if (!code) continue;
+      var slots = {};
+      Object.keys(POG_TYPES).forEach(function (t) {
+        slots[t] = POG_TYPES[t].cols.map(function (cn) {
+          var c = H[cn];
+          return c === undefined ? '' : driveIdFrom_(f[i][c]);
+        });
+      });
+      var st = str_(v[i][H['Tình trạng POG']]);
+      map[code] = {
+        status: st === POG_DONE ? 'done' : (st === POG_NA ? 'na' : 'todo'),
+        statusText: st, note: str_(v[i][H['Ghi chú POG']]), slots: slots,
+        photoCount: (str_(v[i][H['Ảnh gốc (Drive)']]).match(/\((\d+)\)/) || [0, 0])[1] * 1
+      };
+    }
+    return map;
+  });
+}
+
+function storeVisible_(u, s) {
+  if (u.group === 'full' || u.group === 'viewall') return true;
+  if (u.group === 'ss') return eqName_(s.ss, u.name);
+  if (u.group === 'sr') return eqName_(s.sr, u.name) || eqName_(s.mcp, u.name);
+  return false;
+}
+function canEditStore_(u, s) {
+  if (u.group === 'full') return true;
+  if (u.group === 'ss' || u.group === 'sr') return storeVisible_(u, s);
+  return false;
+}
+function findStore_(code) {
+  var list = readStores_();
+  for (var i = 0; i < list.length; i++) if (String(list[i].code) === String(code)) return list[i];
+  return null;
+}
+function storeFor_(u, code, forEdit) {
+  var s = findStore_(code);
+  if (!s || !storeVisible_(u, s)) throw uerr_('Không tìm thấy cửa hàng hoặc bạn không có quyền');
+  if (forEdit && !canEditStore_(u, s)) throw uerr_('Bạn không có quyền cập nhật cửa hàng này');
+  return s;
+}
+function decorateStore_(s, pogMap) {
+  var p = pogMap[s.code];
+  var o = JSON.parse(JSON.stringify(s));
+  o.pog = p ? p.status : 'todo';
+  o.pogNote = p ? p.note : '';
+  return o;
+}
+
+function apiBootstrap_(ctx) {
+  var u = ctx.user;
+  var pogMap = readPog_();
+  var stores = readStores_().filter(function (s) { return storeVisible_(u, s); }).map(function (s) {
+    var o = decorateStore_(s, pogMap);
+    o.canEdit = canEditStore_(u, s);
+    return o;
+  });
+  var issues = loadIssues_().filter(function (is) { return issueVisible_(u, is); });
+  var mine = issues.filter(function (is) { return isOpen_(is.current) && eqName_(is.current.assignee, u.name); });
+  return {
+    user: publicUser_(u),
+    today: todayInfo_(),
+    stores: stores,
+    issueTypes: ISSUE_TYPES,
+    contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Nhân viên', 'Khác'],
+    badge: { myOpen: mine.length, myOverdue: mine.filter(function (is) { return is.overdue; }).length }
+  };
+}
+
+function apiRefresh_() {
+  cacheDel_(['stores', 'pog', 'users', 'assort', 'ctkm']);
+  return { ok: true };
+}
+
+function readAssort_() {
+  return cached_('assort', function () {
+    var v = sheet_('CAM_NANG', SH.ASSORT).getDataRange().getDisplayValues();
+    var H = headerMap_(v[0]);
+    var cCode = H['StoreCode'] !== undefined ? H['StoreCode'] : 1;
+    var map = {};
+    for (var i = 1; i < v.length; i++) {
+      var code = str_(v[i][cCode]);
+      if (!code) continue;
+      (map[code] = map[code] || []).push([str_(v[i][H['ProductId']]), str_(v[i][H['ProductName']])]);
+    }
+    return map;
+  }, 1800);
+}
+
+function readCtkm_() {
+  return cached_('ctkm', function () {
+    var sh = sheet_('CAM_NANG', SH.CTKM);
+    var rng = sh.getDataRange();
+    var v = rng.getValues(), d = rng.getDisplayValues();
+    var H = headerMap_(d[0]);
+    var chainMap = {};
+    var ms = book_('CAM_NANG').getSheetByName(SH.MAP_CHUOI);
+    if (ms) {
+      ms.getDataRange().getDisplayValues().slice(1).forEach(function (r) {
+        if (str_(r[0]) && str_(r[1])) chainMap[norm_(r[0])] = str_(r[1]);
+      });
+    }
+    var g = function (i, k) { var c = H[k]; return c === undefined ? '' : str_(d[i][c]); };
+    var out = [];
+    for (var i = 1; i < d.length; i++) {
+      var chain = g(i, 'Chuỗi');
+      if (!chain) continue;
+      var from = H['Từ ngày'] !== undefined ? parseDate_(v[i][H['Từ ngày']]) : null;
+      var to = H['Đến ngày'] !== undefined ? parseDate_(v[i][H['Đến ngày']]) : null;
+      out.push({
+        chain: chainMap[norm_(chain)] || chain, brand: g(i, 'Brand'), sub: g(i, 'Subbrand'), sku: g(i, 'SKU / Deal'),
+        barcode: g(i, 'Barcode'), deal: g(i, 'Loại deal/Post'), pct: g(i, 'CTKM (giảm %)'), price: g(i, 'Giá NTD gốc'),
+        promo: g(i, 'Giá sau giảm'), offer: g(i, 'SL offer'), period: g(i, 'Thời gian áp dụng NTD'),
+        scope: g(i, 'Áp dụng'), note: g(i, 'Note'),
+        from: from ? Utilities.formatDate(from, TZ, 'yyyy-MM-dd') : '', to: to ? Utilities.formatDate(to, TZ, 'yyyy-MM-dd') : ''
+      });
+    }
+    return out;
+  }, 900);
+}
+
+function apiStoreDetail_(ctx, req) {
+  var u = ctx.user;
+  var s = storeFor_(u, req.code);
+  var pogMap = readPog_();
+  var p = pogMap[s.code] || { status: 'todo', statusText: '', note: '', slots: {}, photoCount: 0 };
+  var today = todayInfo_().date;
+  var ctkm = readCtkm_().filter(function (c) { return eqName_(c.chain, s.chain); }).map(function (c) {
+    var o = JSON.parse(JSON.stringify(c));
+    o.state = !c.from || !c.to ? 'unknown' : (today < c.from ? 'upcoming' : (today > c.to ? 'ended' : 'active'));
+    return o;
+  });
+  var store = decorateStore_(s, pogMap);
+  store.canEdit = canEditStore_(u, s);
+  return {
+    store: store,
+    assortment: (readAssort_()[s.code] || []).map(function (a) { return { id: a[0], name: a[1] }; }),
+    ctkm: ctkm,
+    pog: { status: p.status, statusText: p.statusText, note: p.note, slots: p.slots, photoCount: p.photoCount }
+  };
+}
+
+function apiUpdateContact_(ctx, req) {
+  var u = ctx.user;
+  var name = str_(req.name), phone = str_(req.phone).replace(/[^\d+]/g, ''), title = str_(req.title), note = str_(req.note);
+  if (!name) throw uerr_('Nhập tên người liên hệ');
+  if (!/^(\+?84|0)\d{8,10}$/.test(phone)) throw uerr_('Số điện thoại không hợp lệ');
+  var s = storeFor_(u, req.code, true);
+  return withLock_(function () {
+    var sh = sheet_('STORE_MASTER', SH.STORES);
+    var codes = sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayValues();
+    var H = headerMap_(sh.getRange(1, 1, 1, sh.getLastColumn()).getDisplayValues()[0]);
+    var row = -1;
+    for (var i = 1; i < codes.length; i++) if (str_(codes[i][0]) === String(s.code)) { row = i + 1; break; }
+    if (row < 0) throw uerr_('Không tìm thấy dòng của cửa hàng');
+    var now = new Date(), when = fmt_(now);
+    var set = function (k, val, text) {
+      var c = H[C[k]];
+      if (c === undefined) return;
+      var cell = sh.getRange(row, c + 1);
+      if (text) cell.setNumberFormat('@');
+      cell.setValue(val);
+    };
+    set('ctName', name); set('ctPhone', phone, true); set('ctTitle', title); set('ctNote', note);
+    set('ctStatus', CONTACT_DONE); set('ctAt', when, true); set('ctBy', u.name);
+    sheet_('STORE_MASTER', SH.CONTACT_LOG).appendRow([now, s.code, s.name, u.name, name, "'" + phone, title, note]);
+    cacheDel_(['stores']);
+    log_(u.username, 'updateContact', s.code);
+    var o = decorateStore_(s, readPog_());
+    o.contact = { name: name, phone: phone, title: title, note: note, status: 'done', at: when, by: u.name };
+    o.canEdit = true;
+    return { store: o };
+  });
+}
+
+/* ============================== POG / UPLOAD ============================== */
+
+function childFolder_(parent, name, prefix) {
+  var it = parent.getFolders();
+  while (it.hasNext()) {
+    var f = it.next();
+    var n = f.getName();
+    if (n === name || (prefix && n.indexOf(prefix) === 0)) return f;
+  }
+  return parent.createFolder(name);
+}
+function storeFolder_(s) {
+  var key = 'fold:' + s.code;
+  var cache = CacheService.getScriptCache();
+  var id = cache.get(key);
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) {}
+  }
+  var root = DriveApp.getFolderById(ids_().POG_ROOT);
+  var chain = childFolder_(root, s.chain || 'Khác');
+  var folder = childFolder_(chain, s.code + ' - ' + s.name, s.code + ' - ');
+  cache.put(key, folder.getId(), 21600);
+  return folder;
+}
+function issueFolder_() {
+  var id = PropertiesService.getScriptProperties().getProperty('ISSUE_FOLDER');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) {}
+  }
+  var f = DriveApp.createFolder('SOS_Issue_Photos');
+  f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  PropertiesService.getScriptProperties().setProperty('ISSUE_FOLDER', f.getId());
+  return f;
+}
+function extOf_(mime, name) {
+  var m = String(name || '').match(/\.([a-z0-9]{2,5})$/i);
+  if (m) return m[1].toLowerCase();
+  var map = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp' };
+  return map[String(mime || '').toLowerCase()] || 'jpg';
+}
+function pogFileMeta_(u, s, type, mime, origName) {
+  var T = POG_TYPES[type];
+  if (!T || T.readonly) throw uerr_('Loại ảnh POG không hợp lệ');
+  var now = new Date();
+  var name = s.code + '_' + T.file + '_' + Utilities.formatDate(now, TZ, 'yyyyMMddHHmm') + '_' + Utilities.getUuid().slice(0, 8) + '.' + extOf_(mime, origName);
+  var desc = [s.code, s.name, T.label, u.name, Utilities.formatDate(now, TZ, 'yyyy-MM-dd HH:mm:ss'), 'photo_id=' + Utilities.getUuid()].join(' | ');
+  return { name: name, desc: desc };
+}
+function issueFileMeta_(u, mime, origName, tag) {
+  var now = new Date();
+  return {
+    name: (tag || 'issue') + '_' + Utilities.formatDate(now, TZ, 'yyyyMMddHHmmss') + '_' + Utilities.getUuid().slice(0, 6) + '.' + extOf_(mime, origName),
+    desc: 'SOS issue photo | ' + u.name + ' | ' + Utilities.formatDate(now, TZ, 'yyyy-MM-dd HH:mm:ss')
+  };
+}
+function uploadTarget_(u, req) {
+  if (req.purpose === 'pog') {
+    var s = storeFor_(u, req.code, true);
+    var meta = pogFileMeta_(u, s, req.type, req.mime, req.name);
+    return { store: s, folder: storeFolder_(s), name: meta.name, desc: meta.desc };
+  }
+  var m = issueFileMeta_(u, req.mime, req.name, req.tag);
+  return { folder: issueFolder_(), name: m.name, desc: m.desc };
+}
+
+// Ảnh <= ~15MB: gửi 1 lần
+function apiUploadFile_(ctx, req) {
+  var u = ctx.user;
+  if (!req.data) throw uerr_('Không có dữ liệu ảnh');
+  var t = uploadTarget_(u, req);
+  var blob = Utilities.newBlob(Utilities.base64Decode(req.data), req.mime || 'image/jpeg', t.name);
+  var file = t.folder.createFile(blob);
+  file.setDescription(t.desc);
+  return afterUpload_(u, req, t, file.getId());
+}
+
+// Ảnh lớn: upload resumable lên Drive, từng khúc 8MB
+function apiUploadInit_(ctx, req) {
+  var u = ctx.user;
+  var size = Number(req.size || 0);
+  if (!size) throw uerr_('Thiếu dung lượng file');
+  var t = uploadTarget_(u, req);
+  var res = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
+    method: 'post',
+    contentType: 'application/json; charset=UTF-8',
+    headers: {
+      Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
+      'X-Upload-Content-Type': req.mime || 'image/jpeg',
+      'X-Upload-Content-Length': String(size)
+    },
+    payload: JSON.stringify({ name: t.name, parents: [t.folder.getId()], description: t.desc }),
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() >= 300) throw new Error('Drive init ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200));
+  var hdr = res.getAllHeaders();
+  var loc = hdr.Location || hdr.location;
+  var uploadId = Utilities.getUuid();
+  CacheService.getScriptCache().put('up:' + uploadId, JSON.stringify({
+    session: loc, size: size, user: u.username, req: { purpose: req.purpose, code: req.code, type: req.type, name: req.name, mime: req.mime, tag: req.tag },
+    storeCode: t.store ? t.store.code : '', fileId: ''
+  }), 21600);
+  return { uploadId: uploadId, chunkBytes: CHUNK_BYTES };
+}
+
+function apiUploadChunk_(ctx, req) {
+  var cache = CacheService.getScriptCache();
+  var raw = cache.get('up:' + req.uploadId);
+  if (!raw) throw uerr_('Phiên upload đã hết hạn, chụp/chọn lại ảnh');
+  var up = JSON.parse(raw);
+  if (up.user !== ctx.user.username) throw uerr_('Phiên upload không hợp lệ');
+  var bytes = Utilities.base64Decode(req.data);
+  var start = Number(req.offset || 0), end = start + bytes.length - 1;
+  var res = UrlFetchApp.fetch(up.session, {
+    method: 'put',
+    contentType: up.req.mime || 'image/jpeg',
+    headers: { 'Content-Range': 'bytes ' + start + '-' + end + '/' + up.size },
+    payload: bytes,
+    muteHttpExceptions: true
+  });
+  var code = res.getResponseCode();
+  if (code === 308) return { done: false, next: end + 1 };
+  if (code === 200 || code === 201) {
+    up.fileId = JSON.parse(res.getContentText()).id;
+    cache.put('up:' + req.uploadId, JSON.stringify(up), 21600);
+    return { done: true };
+  }
+  throw new Error('Drive chunk ' + code + ': ' + res.getContentText().slice(0, 200));
+}
+
+function apiUploadFinish_(ctx, req) {
+  var u = ctx.user;
+  var raw = CacheService.getScriptCache().get('up:' + req.uploadId);
+  if (!raw) throw uerr_('Phiên upload đã hết hạn');
+  var up = JSON.parse(raw);
+  if (!up.fileId) throw uerr_('Ảnh chưa upload xong');
+  var r = up.req;
+  r.note = req.note;
+  var t = r.purpose === 'pog' ? { store: storeFor_(u, up.storeCode, true) } : {};
+  if (t.store) t.folder = storeFolder_(t.store);
+  return afterUpload_(u, r, t, up.fileId);
+}
+
+function afterUpload_(u, req, t, fileId) {
+  if (req.purpose !== 'pog') return { fileId: fileId };
+  var pog = withLock_(function () { return writePogSlot_(u, t.store, req.type, fileId, t.folder, req.note); });
+  log_(u.username, 'uploadPog', t.store.code + ' ' + req.type + ' ' + fileId);
+  return { fileId: fileId, pog: pog };
+}
+
+function writePogSlot_(u, s, type, fileId, folder, note) {
+  var sh = sheet_('CAM_NANG', SH.POG);
+  var lastCol = sh.getLastColumn();
+  var H = headerMap_(sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0]);
+  var codes = sh.getRange(1, H['Mã điểm bán'] + 1, Math.max(sh.getLastRow(), 1), 1).getDisplayValues();
+  var row = -1;
+  for (var i = 1; i < codes.length; i++) if (str_(codes[i][0]) === String(s.code)) { row = i + 1; break; }
+  if (row < 0) {
+    var nr = [];
+    for (var c = 0; c < lastCol; c++) nr.push('');
+    nr[H['Mã điểm bán']] = s.code;
+    if (H['Tên điểm bán'] !== undefined) nr[H['Tên điểm bán']] = s.name;
+    if (H['Chuỗi'] !== undefined) nr[H['Chuỗi']] = s.chain;
+    if (H['SS'] !== undefined) nr[H['SS']] = s.ss;
+    if (H['SR/PG'] !== undefined) nr[H['SR/PG']] = s.srRaw;
+    sh.appendRow(nr);
+    row = sh.getLastRow();
+    sh.setRowHeight(row, 100);
+  }
+  var T = POG_TYPES[type];
+  var c1 = H[T.cols[0]] + 1, c2 = H[T.cols[1]] + 1;
+  var oldFirst = driveIdFrom_(sh.getRange(row, c1).getFormula());
+  sh.getRange(row, c1).setFormula(imageFormula_(fileId));
+  if (oldFirst && oldFirst !== fileId) sh.getRange(row, c2).setFormula(imageFormula_(oldFirst));
+  if (H['Tình trạng POG'] !== undefined) sh.getRange(row, H['Tình trạng POG'] + 1).setValue(POG_DONE);
+  if (note && H['Ghi chú POG'] !== undefined) sh.getRange(row, H['Ghi chú POG'] + 1).setValue(note);
+  if (H['Ảnh gốc (Drive)'] !== undefined && folder) {
+    var n = 0, it = folder.getFiles();
+    while (it.hasNext()) { it.next(); n++; }
+    sh.getRange(row, H['Ảnh gốc (Drive)'] + 1).setRichTextValue(
+      SpreadsheetApp.newRichTextValue().setText('Xem ảnh gốc (' + n + ')').setLinkUrl(folder.getUrl()).build());
+  }
+  // đồng bộ trạng thái POG sang Store list
+  var ss = sheet_('STORE_MASTER', SH.STORES);
+  var sH = headerMap_(ss.getRange(1, 1, 1, ss.getLastColumn()).getDisplayValues()[0]);
+  if (sH[C.pog] !== undefined) {
+    var sc = ss.getRange(1, 1, ss.getLastRow(), 1).getDisplayValues();
+    for (var j = 1; j < sc.length; j++) {
+      if (str_(sc[j][0]) === String(s.code)) { ss.getRange(j + 1, sH[C.pog] + 1).setValue(POG_DONE); break; }
+    }
+  }
+  cacheDel_(['pog', 'stores']);
+  var p = readPog_()[s.code];
+  return { status: p ? p.status : 'done', note: p ? p.note : '', slots: p ? p.slots : {}, photoCount: p ? p.photoCount : 0 };
+}
+
+function apiPogHistory_(ctx, req) {
+  var s = storeFor_(ctx.user, req.code);
+  var folder = storeFolder_(s);
+  var it = folder.getFiles(), out = [];
+  while (it.hasNext()) {
+    var f = it.next();
+    var m = f.getName().match(/^[^_]+_([A-Za-z-]+)_(\d{12})_/);
+    var desc = String(f.getDescription() || '').split('|').map(function (x) { return x.trim(); });
+    var type = m ? (FILE_TO_TYPE[m[1]] || 'other') : 'other';
+    var at = m ? m[2].replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3 $4:$5') : fmt_(f.getDateCreated(), 'yyyy-MM-dd HH:mm');
+    out.push({ id: f.getId(), type: type, label: (POG_TYPES[type] || {}).label || 'Ảnh', at: at, by: desc[3] || '' });
+  }
+  out.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+  return { files: out, folderUrl: folder.getUrl() };
+}
+
+/* ============================== ISSUES ============================== */
+
+function issueSheet_() {
+  var sh = sheet_('STORE_MASTER', SH.ISSUES);
+  var lastCol = sh.getLastColumn();
+  var H = headerMap_(sh.getRange(1, 1, 1, lastCol).getDisplayValues()[0]);
+  return { sh: sh, H: H, width: lastCol };
+}
+
+function rowToLevel_(r, H, rowNo) {
+  var g = function (k) { var c = H[IC[k]]; return c === undefined ? '' : r[c]; };
+  return {
+    row: rowNo, id: str_(g('id')), created: parseDate_(g('created')), type: str_(g('type')), title: str_(g('title')),
+    code: str_(g('code')), store: str_(g('store')), sku: str_(g('sku')), skuName: str_(g('skuName')), detail: str_(g('detail')),
+    assignee: str_(g('assignee')), followers: str_(g('followers')).split(/\s*[,\n]\s*/).filter(function (x) { return x; }),
+    photos: idsFromCell_(g('photos')), deadline: parseDate_(g('deadline')), escalated: str_(g('escalated')),
+    status: str_(g('status')) || ST.OPEN, closedAt: parseDate_(g('closedAt')), evidence: idsFromCell_(g('evidence')),
+    level: Number(g('level')) || 1, chain: str_(g('chain')), ss: str_(g('ss')), sr: str_(g('sr')), creator: str_(g('creator')),
+    escBy: str_(g('escBy')), escReason: str_(g('escReason')), note: str_(g('note')), updatedAt: parseDate_(g('updatedAt'))
+  };
+}
+function levelToRow_(L, H, width) {
+  var r = [];
+  for (var i = 0; i < width; i++) r.push('');
+  var put = function (k, v) { var c = H[IC[k]]; if (c !== undefined) r[c] = v === null || v === undefined ? '' : v; };
+  put('id', L.id); put('created', L.created); put('type', L.type); put('title', L.title); put('code', L.code);
+  put('store', L.store); put('sku', L.sku); put('skuName', L.skuName); put('detail', L.detail); put('assignee', L.assignee);
+  put('followers', (L.followers || []).join(', ')); put('photos', (L.photos || []).map(fileLink_).join('\n'));
+  put('deadline', L.deadline); put('escalated', L.escalated); put('status', L.status); put('closedAt', L.closedAt);
+  put('evidence', (L.evidence || []).map(fileLink_).join('\n')); put('level', L.level); put('chain', L.chain);
+  put('ss', L.ss); put('sr', L.sr); put('creator', L.creator); put('escBy', L.escBy); put('escReason', L.escReason);
+  put('note', L.note); put('updatedAt', L.updatedAt);
+  return r;
+}
+function isOpen_(L) {
+  return L && (L.status === ST.OPEN || L.status === ST.DOING);
+}
+function groupIssues_(levels) {
+  var by = {}, order = [];
+  levels.forEach(function (L) {
+    if (!L.id) return;
+    if (!by[L.id]) { by[L.id] = []; order.push(L.id); }
+    by[L.id].push(L);
+  });
+  var now = Date.now();
+  return order.map(function (id) {
+    var lv = by[id].sort(function (a, b) { return a.level - b.level; });
+    var cur = lv[lv.length - 1];
+    var first = lv[0];
+    return {
+      id: id, levels: lv, current: cur, created: first.created, type: first.type, title: first.title, code: first.code,
+      store: first.store, chain: first.chain, ss: first.ss, sr: first.sr, creator: first.creator,
+      overdue: isOpen_(cur) && cur.deadline && cur.deadline.getTime() < now
+    };
+  });
+}
+function sortLevels_(levels) {
+  // thời gian của nhóm = thời gian tạo cấp 1 (nếu thiếu thì lấy dòng sớm nhất)
+  var groupTime = {}, hasL1 = {};
+  levels.forEach(function (L) {
+    var t = L.created ? L.created.getTime() : 0;
+    if (L.level === 1) { groupTime[L.id] = t; hasL1[L.id] = true; }
+    else if (!hasL1[L.id] && (groupTime[L.id] === undefined || t < groupTime[L.id])) groupTime[L.id] = t;
+  });
+  return levels.slice().sort(function (a, b) {
+    var ga = groupTime[a.id] || 0, gb = groupTime[b.id] || 0;
+    if (ga !== gb) return gb - ga;                 // nhóm mới nhất lên trên
+    if (a.id !== b.id) return a.id < b.id ? 1 : -1;
+    return a.level - b.level;                      // cấp 1 ở trên
+  });
+}
+function loadIssueLevels_() {
+  var t = issueSheet_();
+  var last = t.sh.getLastRow();
+  if (last < 2) return { t: t, levels: [] };
+  var v = t.sh.getRange(2, 1, last - 1, t.width).getValues();
+  var levels = [];
+  for (var i = 0; i < v.length; i++) {
+    var L = rowToLevel_(v[i], t.H, i + 2);
+    if (L.id) levels.push(L);
+  }
+  return { t: t, levels: levels };
+}
+function loadIssues_() {
+  return groupIssues_(loadIssueLevels_().levels);
+}
+function saveIssueLevels_(t, levels) {
+  var sorted = sortLevels_(levels);
+  var last = t.sh.getLastRow();
+  if (last >= 2) t.sh.getRange(2, 1, last - 1, t.width).clearContent();
+  if (!sorted.length) return;
+  var rows = sorted.map(function (L) { return levelToRow_(L, t.H, t.width); });
+  t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
+}
+function issueLog_(id, level, who, action, content) {
+  sheet_('STORE_MASTER', SH.ISSUE_LOG).appendRow([new Date(), id, level, who, action, String(content || '').slice(0, 2000)]);
+}
+function involved_(u, is) {
+  if (eqName_(is.creator, u.name)) return true;
+  return is.levels.some(function (L) {
+    return eqName_(L.assignee, u.name) || L.followers.some(function (f) { return eqName_(f, u.name); });
+  });
+}
+function issueVisible_(u, is) {
+  if (u.group === 'full' || u.group === 'viewall') return true;
+  if (u.group === 'ss' && eqName_(is.ss, u.name)) return true;
+  return involved_(u, is);
+}
+function issueOut_(u, is) {
+  var cur = is.current;
+  var mineAssignee = eqName_(cur.assignee, u.name);
+  var lv = function (L) {
+    return {
+      level: L.level, assignee: L.assignee, deadline: iso_(L.deadline), status: L.status, created: iso_(L.created),
+      closedAt: iso_(L.closedAt), escBy: L.escBy, escReason: L.escReason, note: L.note, evidence: L.evidence
+    };
+  };
+  return {
+    id: is.id, created: iso_(is.created), type: is.type, title: is.title, code: is.code, store: is.store, chain: is.chain,
+    ss: is.ss, sr: is.sr, creator: is.creator, sku: is.levels[0].sku, skuName: is.levels[0].skuName,
+    detail: is.levels[0].detail, photos: is.levels[0].photos, followers: cur.followers,
+    level: cur.level, assignee: cur.assignee, deadline: iso_(cur.deadline), status: cur.status,
+    overdue: !!is.overdue, closedAt: iso_(cur.closedAt), updatedAt: iso_(cur.updatedAt), levels: is.levels.map(lv),
+    can: {
+      update: isOpen_(cur) && (mineAssignee || u.group === 'full'),
+      escalate: isOpen_(cur) && (mineAssignee || u.group === 'full') && !!nextAssignee_(is),
+      close: isOpen_(cur) && mineAssignee,
+      follow: mineAssignee || eqName_(is.creator, u.name) || u.group === 'full',
+      comment: true
+    },
+    nextAssignee: isOpen_(cur) ? ((nextAssignee_(is) || {}).name || '') : ''
+  };
+}
+
+function apiIssues_(ctx) {
+  var u = ctx.user;
+  return loadIssues_().filter(function (is) { return issueVisible_(u, is); })
+    .sort(function (a, b) { return (b.created ? b.created.getTime() : 0) - (a.created ? a.created.getTime() : 0); })
+    .map(function (is) { return issueOut_(u, is); });
+}
+
+function getIssueFor_(u, id) {
+  var all = loadIssues_();
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].id === id) {
+      if (!issueVisible_(u, all[i])) throw uerr_('Bạn không có quyền xem vấn đề này');
+      return all[i];
+    }
+  }
+  throw uerr_('Không tìm thấy vấn đề ' + id);
+}
+
+function apiIssueGet_(ctx, req) {
+  var u = ctx.user;
+  var is = getIssueFor_(u, req.id);
+  var logs = [];
+  var sh = sheet_('STORE_MASTER', SH.ISSUE_LOG);
+  if (sh.getLastRow() > 1) {
+    sh.getRange(2, 1, sh.getLastRow() - 1, 6).getValues().forEach(function (r) {
+      if (str_(r[1]) === is.id) logs.push({ at: iso_(parseDate_(r[0])), level: r[2], who: str_(r[3]), action: str_(r[4]), content: str_(r[5]) });
+    });
+  }
+  var out = issueOut_(u, is);
+  out.logs = logs;
+  return out;
+}
+
+function chainUsers_(store) {
+  // Tuyến chuyển cấp cố định: SR -> SS -> KAM -> SD
+  var users = usersCached_();
+  var list = [];
+  var sr = userByName_(users, store.sr, 'sr') || userByName_(users, store.mcp, 'sr');
+  if (sr) list.push(sr);
+  var ss = userByName_(users, store.ss, 'ss');
+  if (ss) list.push(ss);
+  var kam = userByName_(users, store.kam, 'kam') || users.filter(function (x) { return x.active && x.role === 'kam'; })[0];
+  if (kam) list.push(kam);
+  var sd = users.filter(function (x) { return x.active && x.role === 'sd'; })[0];
+  if (sd) list.push(sd);
+  return list;
+}
+function storeLite_(is) {
+  var s = findStore_(is.code);
+  return s || { code: is.code, name: is.store, chain: is.chain, ss: is.ss, sr: is.sr, mcp: '', kam: '' };
+}
+function nextAssignee_(is) {
+  var chain = chainUsers_(storeLite_(is));
+  var curUser = userByName_(usersCached_(), is.current.assignee);
+  var rank = curUser && CHAIN_RANK[curUser.role] !== undefined ? CHAIN_RANK[curUser.role] : 0;
+  for (var i = 0; i < chain.length; i++) {
+    if (CHAIN_RANK[chain[i].role] > rank && !eqName_(chain[i].name, is.current.assignee)) return chain[i];
+  }
+  return null;
+}
+function namesFromUsernames_(arr, me) {
+  var users = usersCached_(), out = [];
+  (arr || []).forEach(function (un) {
+    var x = findUser_(users, un);
+    if (!x) return;
+    if (me.role === 'sr' && x.role === 'sr' && x.username !== me.username) throw uerr_('Sales Rep không được thêm Sales Rep khác vào thông báo');
+    if (out.indexOf(x.name) < 0) out.push(x.name);
+  });
+  return out;
+}
+function nextIssueId_() {
+  var p = PropertiesService.getScriptProperties();
+  var ym = Utilities.formatDate(new Date(), TZ, 'yyMM');
+  var key = 'ISSUE_SEQ_' + ym;
+  var n = Number(p.getProperty(key) || 0) + 1;
+  p.setProperty(key, String(n));
+  return 'SOS' + ym + '-' + ('000' + n).slice(-4);
+}
+function deadlineFrom_(v) {
+  var d = parseDate_(v);
+  if (!d) d = addDays_(new Date(), DEFAULT_DEADLINE_DAYS);
+  return d;
+}
+
+function apiIssueCreate_(ctx, req) {
+  var u = ctx.user;
+  var s = storeFor_(u, req.code);
+  var type = str_(req.type), title = str_(req.title);
+  if (ISSUE_TYPES.indexOf(type) < 0) throw uerr_('Chọn loại vấn đề');
+  if (!title) throw uerr_('Nhập tên vấn đề');
+  var users = usersCached_();
+  var assignee = req.assignee ? findUser_(users, req.assignee) : null;
+  if (!assignee) assignee = chainUsers_(s)[0] || u;
+  var followers = namesFromUsernames_(req.followers, u);
+  return withLock_(function () {
+    var data = loadIssueLevels_();
+    var now = new Date();
+    var L = {
+      id: nextIssueId_(), created: now, type: type, title: title, code: s.code, store: s.name, sku: str_(req.sku),
+      skuName: str_(req.skuName), detail: str_(req.detail), assignee: assignee.name, followers: followers,
+      photos: (req.photos || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); }), deadline: deadlineFrom_(req.deadline),
+      escalated: '', status: ST.OPEN, closedAt: '', evidence: [], level: 1, chain: s.chain, ss: s.ss, sr: s.sr,
+      creator: u.name, escBy: '', escReason: '', note: '', updatedAt: now
+    };
+    data.levels.push(L);
+    saveIssueLevels_(data.t, data.levels);
+    issueLog_(L.id, 1, u.name, 'Tạo', title + ' → giao ' + assignee.name);
+    return issueOut_(u, groupIssues_(data.levels.filter(function (x) { return x.id === L.id; }))[0]);
+  });
+}
+
+function mutateIssue_(ctx, id, fn) {
+  var u = ctx.user;
+  return withLock_(function () {
+    var data = loadIssueLevels_();
+    var is = groupIssues_(data.levels).filter(function (x) { return x.id === id; })[0];
+    if (!is) throw uerr_('Không tìm thấy vấn đề ' + id);
+    if (!issueVisible_(u, is)) throw uerr_('Bạn không có quyền với vấn đề này');
+    var extra = fn(is, data.levels, u) || [];
+    extra.forEach(function (L) { data.levels.push(L); });
+    saveIssueLevels_(data.t, data.levels);
+    var fresh = groupIssues_(data.levels).filter(function (x) { return x.id === id; })[0];
+    return issueOut_(u, fresh);
+  });
+}
+
+function apiIssueUpdate_(ctx, req) {
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    var cur = is.current;
+    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng hoặc đã chuyển cấp');
+    if (!eqName_(cur.assignee, u.name) && u.group !== 'full') throw uerr_('Chỉ người phụ trách mới cập nhật được');
+    var changes = [];
+    if (req.status && req.status !== cur.status) {
+      if ([ST.OPEN, ST.DOING].indexOf(req.status) < 0) throw uerr_('Trạng thái không hợp lệ');
+      changes.push('Trạng thái: ' + cur.status + ' → ' + req.status);
+      cur.status = req.status;
+    }
+    if (req.deadline) {
+      var d = parseDate_(req.deadline);
+      if (d) { changes.push('Thời hạn → ' + fmt_(d)); cur.deadline = d; }
+    }
+    if (req.note !== undefined && str_(req.note) !== cur.note) {
+      cur.note = str_(req.note);
+      changes.push('Ghi chú: ' + cur.note);
+    }
+    cur.updatedAt = new Date();
+    if (changes.length) issueLog_(is.id, cur.level, u.name, 'Cập nhật', changes.join('; '));
+  });
+}
+
+function apiIssueComment_(ctx, req) {
+  var text = str_(req.text);
+  if (!text) throw uerr_('Nhập nội dung bình luận');
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    is.current.updatedAt = new Date();
+    issueLog_(is.id, is.current.level, u.name, 'Bình luận', text);
+  });
+}
+
+function apiIssueEscalate_(ctx, req) {
+  var reason = str_(req.reason);
+  if (!reason) throw uerr_('Nhập lý do chuyển cấp');
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    var cur = is.current;
+    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng hoặc đã chuyển cấp');
+    if (!eqName_(cur.assignee, u.name) && u.group !== 'full') throw uerr_('Chỉ người phụ trách mới chuyển cấp được');
+    var next = nextAssignee_(is);
+    if (!next) throw uerr_('Đã ở cấp cao nhất, không chuyển tiếp được');
+    var now = new Date();
+    cur.escalated = 'Có';
+    cur.status = ST.ESC;
+    cur.updatedAt = now;
+    var first = is.levels[0];
+    var L = JSON.parse(JSON.stringify(cur));
+    L.created = now; L.deadline = deadlineFrom_(req.deadline); L.closedAt = ''; L.updatedAt = now;
+    L.level = cur.level + 1; L.assignee = next.name; L.status = ST.OPEN; L.escalated = '';
+    L.escBy = u.name; L.escReason = reason; L.note = ''; L.evidence = [];
+    L.photos = first.photos; L.followers = cur.followers.slice();
+    issueLog_(is.id, L.level, u.name, 'Chuyển cấp', 'Cấp ' + L.level + ' → ' + next.name + '. Lý do: ' + reason);
+    return [L];
+  });
+}
+
+function apiIssueClose_(ctx, req) {
+  var ev = (req.evidence || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); });
+  if (!ev.length) throw uerr_('Cần ít nhất 1 ảnh bằng chứng để đóng');
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    var cur = is.current;
+    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng hoặc đã chuyển cấp');
+    if (!eqName_(cur.assignee, u.name)) throw uerr_('Chỉ người phụ trách mới đóng được vấn đề');
+    var now = new Date();
+    cur.status = ST.CLOSED; cur.closedAt = now; cur.evidence = ev; cur.updatedAt = now;
+    if (req.note) cur.note = str_(req.note);
+    issueLog_(is.id, cur.level, u.name, 'Đóng', str_(req.note) || 'Đã xử lý');
+  });
+}
+
+function apiIssueFollow_(ctx, req) {
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    var cur = is.current;
+    if (!(eqName_(cur.assignee, u.name) || eqName_(is.creator, u.name) || u.group === 'full')) throw uerr_('Bạn không thêm người theo dõi được');
+    var add = namesFromUsernames_(req.add, u);
+    var before = cur.followers.slice();
+    add.forEach(function (n) { if (cur.followers.indexOf(n) < 0) cur.followers.push(n); });
+    if (req.remove) {
+      var rm = namesFromUsernames_(req.remove, u);
+      cur.followers = cur.followers.filter(function (n) { return rm.indexOf(n) < 0; });
+    }
+    cur.updatedAt = new Date();
+    var added = cur.followers.filter(function (n) { return before.indexOf(n) < 0; });
+    if (added.length) issueLog_(is.id, cur.level, u.name, 'Thêm người theo dõi', added.join(', '));
+  });
+}
+
+/* ============================== SETUP ============================== */
+
+/** Chạy 1 lần trong trình chỉnh sửa Apps Script. Chạy lại cũng an toàn. */
+function setup() {
+  var out = [];
+  secret_();
+  out.push('Token secret: OK');
+
+  // 1) Mã hoá mật khẩu đang để dạng chữ
+  var U = readUsers_();
+  U.sheet.getRange(1, U.pwCol + 1).setValue('MẬT KHẨU TẠM');
+  var n = 0;
+  U.list.forEach(function (u) {
+    if (u.temp && !u.hash) {
+      var salt = Utilities.getUuid();
+      setUserCells_(U, u.row, { PASS_HASH: hashPw_(u.temp, salt), SALT: salt, __temp: '', MUST_CHANGE: true, PV: (u.pv || 0) + 1 });
+      n++;
+    }
+  });
+  out.push('Đã mã hoá mật khẩu: ' + n + ' user');
+
+  // 2) Định dạng cột
+  var st = sheet_('STORE_MASTER', SH.STORES);
+  var sH = headerMap_(st.getRange(1, 1, 1, st.getLastColumn()).getDisplayValues()[0]);
+  [C.ctPhone, C.ctAt].forEach(function (h) {
+    if (sH[h] !== undefined) st.getRange(2, sH[h] + 1, Math.max(st.getMaxRows() - 1, 1), 1).setNumberFormat('@');
+  });
+  var t = issueSheet_();
+  [IC.created, IC.deadline, IC.closedAt, IC.updatedAt].forEach(function (h) {
+    if (t.H[h] !== undefined) t.sh.getRange(2, t.H[h] + 1, Math.max(t.sh.getMaxRows() - 1, 1), 1).setNumberFormat('dd/MM/yyyy HH:mm');
+  });
+  out.push('Định dạng cột: OK');
+
+  // 3) Folder ảnh
+  var f = issueFolder_();
+  f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  out.push('Folder ảnh issue: ' + f.getUrl());
+  var root = DriveApp.getFolderById(ids_().POG_ROOT);
+  root.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  out.push('Folder ảnh POG: ' + root.getName() + ' (link xem: bật)');
+
+  // 4) Thử kết nối Drive API cho upload ảnh lớn
+  var r = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/about?fields=user', {
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
+  });
+  out.push('Drive API: ' + r.getResponseCode());
+
+  apiRefresh_();
+  out.push('Stores: ' + readStores_().length + ' | POG rows: ' + Object.keys(readPog_()).length + ' | Users: ' + usersCached_().length);
+  Logger.log(out.join('\n'));
+  return out.join('\n');
+}

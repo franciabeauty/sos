@@ -1,0 +1,1529 @@
+/* SOS — Zone 1 web app */
+(function () {
+  'use strict';
+
+  const CFG = window.SOS_CONFIG || {};
+  const QS = new URLSearchParams(location.search);
+  const MOCK = QS.has('mock') || !CFG.API_URL;
+  const SINGLE_MAX = 12 * 1024 * 1024;   // ảnh <= 12MB gửi 1 lần, lớn hơn thì chia khúc
+  const LS = { token: 'sos_token', user: 'sos_user', boot: 'sos_boot' };
+
+  /* ======================= utils ======================= */
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const norm = (s) => String(s || '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+  const fold = (s) => norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  const same = (a, b) => !!a && !!b && norm(String(a).split('_')[0]) === norm(String(b).split('_')[0]);
+  const buzz = (ms = 10) => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const uniq = (a) => Array.from(new Set(a.filter(Boolean))).sort((x, y) => x.localeCompare(y, 'vi'));
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const initials = (name) => {
+    const p = String(name || '?').trim().split(/\s+/);
+    return ((p.length > 1 ? p[p.length - 2][0] : '') + p[p.length - 1][0]).toUpperCase();
+  };
+  const firstName = (name) => String(name || '').trim().split(/\s+/).pop();
+  const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
+  const pad = (n) => String(n).padStart(2, '0');
+  function fmtDT(iso, withTime = true) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d)) return String(iso);
+    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + (withTime ? ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) : '/' + d.getFullYear());
+  }
+  function relDue(iso) {
+    if (!iso) return { text: '', cls: '' };
+    const ms = new Date(iso) - Date.now();
+    const h = Math.round(Math.abs(ms) / 3600000);
+    const txt = h < 24 ? h + ' giờ' : Math.round(h / 24) + ' ngày';
+    if (ms < 0) return { text: 'Trễ ' + txt, cls: 'late' };
+    return { text: 'Còn ' + txt, cls: ms < 86400000 ? 'soon' : '' };
+  }
+  function localInput(d) {
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function plus3() {
+    const d = new Date(Date.now() + 3 * 86400000);
+    d.setMinutes(0, 0, 0);
+    return d;
+  }
+  function haversine(a, b) {
+    const R = 6371, toR = (x) => (x * Math.PI) / 180;
+    const dLat = toR(b.lat - a.lat), dLng = toR(b.lng - a.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(toR(a.lat)) * Math.cos(toR(b.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  const fmtKm = (km) => (km < 1 ? Math.round(km * 1000) + ' m' : km.toFixed(km < 10 ? 1 : 0) + ' km');
+
+  const CHAIN_COLORS = ['#6D4AFF', '#22B38E', '#FF6B4A', '#2F9BFF', '#EE4E9B', '#F0A500', '#8E44D8', '#14A3B8', '#E8590C', '#3B5BDB', '#C2255C', '#2B8A3E'];
+  const chainColorMap = {};
+  function chainColor(c) {
+    if (!chainColorMap[c]) {
+      let h = 0;
+      for (const ch of String(c)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      chainColorMap[c] = CHAIN_COLORS[h % CHAIN_COLORS.length];
+    }
+    return chainColorMap[c];
+  }
+  const chainAbbr = (c) => String(c || '?').replace(/[^A-Za-zÀ-ỹ0-9 ]/g, ' ').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
+  const personColor = (n) => chainColor('p:' + n);
+
+  function imgUrl(id, w = 600) {
+    if (!id) return '';
+    if (String(id).startsWith('mock')) return window.SOSMock.img(id);
+    return 'https://lh3.googleusercontent.com/d/' + id + (w === 0 ? '=s0' : '=w' + w);
+  }
+  const fileUrl = (id) => (String(id).startsWith('mock') ? '#' : 'https://drive.google.com/file/d/' + id + '/view');
+
+  /* ======================= icons ======================= */
+  const P = {
+    store: 'M4 10v10h16V10M3 10l1.8-6h14.4L21 10M3 10c0 1.7 1.3 2.6 3 2.6S9 11.7 9 10c0 1.7 1.3 2.6 3 2.6s3-.9 3-2.6c0 1.7 1.3 2.6 3 2.6s3-.9 3-2.6M10 20v-4.5h4V20',
+    issue: 'M12 3.5l9 16H3zM12 10v4.2M12 17.2v.3',
+    contact: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5c.7-3.6 3.8-5.5 7.5-5.5s6.8 1.9 7.5 5.5',
+    pog: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z',
+    pin: 'M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+    nav: 'M3.5 11l17-7.5-7.5 17-2-7.5z',
+    phone: 'M5 3.5h3.5l1.8 4.5-2.3 1.5a11 11 0 0 0 6.5 6.5l1.5-2.3 4.5 1.8V19a2 2 0 0 1-2 2A16.5 16.5 0 0 1 3 5.5a2 2 0 0 1 2-2z',
+    camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
+    image: 'M4 5h16v14H4zM4 15l4.5-4.5 4 4 2.5-2.5L20 17M15.5 9.5h.01',
+    x: 'M6 6l12 12M18 6L6 18',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
+    chev: 'M9 5l7 7-7 7',
+    back: 'M15 5l-7 7 7 7',
+    search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+    refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+    download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+    logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+    lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    plus: 'M12 5v14M5 12h14',
+    clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5V12l3 2',
+    up: 'M12 19V6M6 11l6-6 6 6',
+    chat: 'M4 5h16v11H9l-5 4z',
+    users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.5-3.3 3.2-5 6.5-5s6 1.7 6.5 5M16 4.5a3.5 3.5 0 0 1 0 6.5M18 15c2 .5 3.3 2 3.5 5',
+    shield: 'M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z',
+    filter: 'M4 5h16l-6 7.5V19l-4 2v-8.5z',
+    target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM12 12.5v-1',
+    route: 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15V9a3 3 0 0 1 3-3h4M18 9v6a3 3 0 0 1-3 3h-4',
+    trophy: 'M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5c0 3 1.5 4.5 3.7 4.8M16 6h3.5c0 3-1.5 4.5-3.7 4.8M12 13v4M8.5 20h7M10 17h4v3h-4z',
+    play: 'M8 5.5v13l10-6.5z',
+    history: 'M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8M12 8v4l3 2',
+    edit: 'M4 20h4l10.5-10.5-4-4L4 16zM13 7l4 4'
+  };
+  const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+
+  /* ======================= state ======================= */
+  const S = {
+    token: localStorage.getItem(LS.token) || '',
+    user: JSON.parse(localStorage.getItem(LS.user) || 'null'),
+    boot: null,
+    tab: 'stores',
+    storeMode: null,
+    filters: { q: '', chain: [], province: [], district: [], ss: [], sr: [] },
+    storeLimit: 40,
+    geo: null, geoState: 'idle',
+    issues: null, issueScope: 'mine', issueFilters: { status: [], chain: [], ss: [], sr: [] },
+    users: null,
+    details: {},
+    celebrated: {},
+    expand: {}
+  };
+  if (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4 || (navigator.deviceMemory && navigator.deviceMemory <= 3)) document.documentElement.classList.add('lite');
+
+  /* ======================= API ======================= */
+  async function api(action, payload = {}) {
+    const body = Object.assign({ action, token: S.token }, payload);
+    let j;
+    if (MOCK) {
+      await sleep(180 + Math.random() * 220);
+      j = await window.SOSMock.handle(body);
+    } else {
+      let res;
+      try {
+        res = await fetch(CFG.API_URL, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
+      } catch (e) {
+        throw new Error('Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.');
+      }
+      try { j = await res.json(); } catch (e) { throw new Error('Máy chủ trả về dữ liệu lỗi (' + res.status + ')'); }
+    }
+    if (!j.ok) {
+      if (j.code === 'AUTH') { logout(true); }
+      if (j.code === 'MUST_CHANGE') { openChangePassword(true); }
+      const err = new Error(j.error || 'Có lỗi xảy ra');
+      err.code = j.code;
+      throw err;
+    }
+    return j.data;
+  }
+
+  function xhrPost(body, onProgress) {
+    if (MOCK) {
+      return new Promise(async (resolve) => {
+        for (let p = 0; p <= 1; p += 0.2) { onProgress && onProgress(p); await sleep(120); }
+        resolve(await window.SOSMock.handle(body));
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', CFG.API_URL);
+      x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+      x.onload = () => { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(new Error('Upload lỗi (' + x.status + ')')); } };
+      x.onerror = () => reject(new Error('Mất kết nối khi upload ảnh'));
+      x.send(JSON.stringify(body));
+    });
+  }
+  function toB64(blob) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(',')[1] || '');
+      r.onerror = () => rej(new Error('Không đọc được ảnh'));
+      r.readAsDataURL(blob);
+    });
+  }
+  // Upload ảnh gốc (không nén). meta: {purpose, code, type, tag}
+  async function uploadImage(file, meta, onProgress) {
+    const base = Object.assign({ token: S.token, name: file.name, mime: file.type || 'image/jpeg' }, meta);
+    if (file.size <= SINGLE_MAX) {
+      const data = await toB64(file);
+      const j = await xhrPost(Object.assign({ action: 'uploadFile', data }, base), onProgress);
+      if (!j.ok) throw new Error(j.error || 'Upload lỗi');
+      return j.data;
+    }
+    const init = await api('uploadInit', Object.assign({ size: file.size }, meta, { name: file.name, mime: file.type || 'image/jpeg' }));
+    const step = init.chunkBytes || 8 * 1024 * 1024;
+    for (let off = 0; off < file.size; off += step) {
+      const data = await toB64(file.slice(off, off + step));
+      const j = await xhrPost({ action: 'uploadChunk', token: S.token, uploadId: init.uploadId, offset: off, data }, (p) => onProgress && onProgress((off + p * Math.min(step, file.size - off)) / file.size));
+      if (!j.ok) throw new Error(j.error || 'Upload lỗi');
+    }
+    return api('uploadFinish', { uploadId: init.uploadId, note: meta.note || '' });
+  }
+
+  /* ======================= feedback ======================= */
+  function toast(msg, kind = 'ok') {
+    let root = $('.toasts');
+    if (!root) { root = document.createElement('div'); root.className = 'toasts'; document.body.appendChild(root); }
+    const t = document.createElement('div');
+    t.className = 'toast glass ' + kind;
+    t.innerHTML = `<span class="ic">${ic(kind === 'err' ? 'x' : kind === 'info' ? 'clock' : 'check', 'icon-sm')}</span><span>${esc(msg)}</span>`;
+    root.appendChild(t);
+    if (kind === 'err') buzz([20, 40, 20]); else buzz(8);
+    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, kind === 'err' ? 4200 : 2600);
+  }
+  const COLORS = ['#6D4AFF', '#22C29A', '#FF6B4A', '#F5B524', '#2F9BFF', '#EE4E9B'];
+  function burst(el) {
+    if (!window.confetti) return;
+    let x = 0.5, y = 0.6;
+    if (el && el.getBoundingClientRect) {
+      const r = el.getBoundingClientRect();
+      x = (r.left + r.width / 2) / innerWidth; y = (r.top + r.height / 2) / innerHeight;
+    }
+    confetti({ particleCount: 70, spread: 70, startVelocity: 32, origin: { x, y }, colors: COLORS, scalar: .9, ticks: 160, disableForReducedMotion: true });
+  }
+  function celebrate() {
+    if (!window.confetti) return;
+    buzz([15, 30, 15, 30, 40]);
+    const end = Date.now() + 1300;
+    (function frame() {
+      confetti({ particleCount: 6, angle: 60, spread: 60, origin: { x: 0, y: .7 }, colors: COLORS, disableForReducedMotion: true });
+      confetti({ particleCount: 6, angle: 120, spread: 60, origin: { x: 1, y: .7 }, colors: COLORS, disableForReducedMotion: true });
+      if (Date.now() < end) requestAnimationFrame(frame);
+    })();
+    setTimeout(() => confetti({ particleCount: 140, spread: 100, startVelocity: 40, origin: { y: .45 }, colors: COLORS, shapes: ['circle', 'square'], disableForReducedMotion: true }), 350);
+  }
+  function countUp(el) {
+    const to = Number(el.dataset.to || 0);
+    const suffix = el.dataset.suffix || '';
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || to === 0) { el.textContent = to + suffix; return; }
+    const t0 = performance.now(), dur = 800;
+    (function f(t) {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = Math.round(to * e) + suffix;
+      if (k < 1) requestAnimationFrame(f);
+    })(t0);
+  }
+  function animateIn(root) {
+    $$('[data-to]', root).forEach(countUp);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      $$('[data-w]', root).forEach((el) => { el.style.width = el.dataset.w; });
+      $$('[data-off]', root).forEach((el) => { el.style.strokeDashoffset = el.dataset.off; });
+    }));
+  }
+  function busy(btn, on, label) {
+    if (!btn) return;
+    if (on) { btn.dataset.label = btn.innerHTML; btn.disabled = true; btn.innerHTML = label || 'Đang lưu…'; }
+    else { btn.disabled = false; if (btn.dataset.label) btn.innerHTML = btn.dataset.label; }
+  }
+
+  /* ======================= sheets ======================= */
+  const sheetStack = [];
+  function openSheet({ title = '', sub = '', body = '', foot = '', wide = false, cls = '', onClose } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    wrap.innerHTML = `<div class="sheet-backdrop"></div>
+      <section class="sheet ${wide ? 'wide' : ''} ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="grabber"></div>
+        <header class="sheet-head"><div class="grow"><h3>${title}</h3>${sub ? `<p>${sub}</p>` : ''}</div>
+          <button class="icon-btn" data-close aria-label="Đóng">${ic('x')}</button></header>
+        <div class="sheet-body">${body}</div>
+        ${foot ? `<footer class="sheet-foot">${foot}</footer>` : ''}
+      </section>`;
+    document.body.appendChild(wrap);
+    document.body.style.overflow = 'hidden';
+    const api = {
+      el: wrap, body: $('.sheet-body', wrap), foot: $('.sheet-foot', wrap),
+      close() {
+        if (wrap.classList.contains('closing')) return;
+        wrap.classList.add('closing');
+        $('.sheet', wrap).classList.add('closing');
+        setTimeout(() => {
+          wrap.remove();
+          const i = sheetStack.indexOf(api);
+          if (i >= 0) sheetStack.splice(i, 1);
+          if (!sheetStack.length) document.body.style.overflow = '';
+          onClose && onClose();
+        }, 270);
+      },
+      setTitle(t, s) { $('.sheet-head h3', wrap).innerHTML = t; if (s !== undefined) { let p = $('.sheet-head p', wrap); if (!p) { p = document.createElement('p'); $('.sheet-head .grow', wrap).appendChild(p); } p.innerHTML = s; } }
+    };
+    $('.sheet-backdrop', wrap).onclick = () => api.close();
+    $('[data-close]', wrap).onclick = () => api.close();
+    // vuốt xuống để đóng (mobile)
+    const sheet = $('.sheet', wrap), head = $('.sheet-head', wrap), grab = $('.grabber', wrap);
+    let y0 = null, dy = 0;
+    const start = (e) => { y0 = e.touches[0].clientY; dy = 0; sheet.style.transition = 'none'; };
+    const move = (e) => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); sheet.style.transform = `translateY(${dy}px)`; };
+    const end = () => { if (y0 === null) return; sheet.style.transition = 'transform .3s var(--spring)'; if (dy > 110) api.close(); else sheet.style.transform = ''; y0 = null; };
+    [head, grab].forEach((h) => { h.addEventListener('touchstart', start, { passive: true }); h.addEventListener('touchmove', move, { passive: true }); h.addEventListener('touchend', end); });
+    sheetStack.push(api);
+    return api;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if ($('.viewer')) $('.viewer').remove();
+      else if (sheetStack.length) sheetStack[sheetStack.length - 1].close();
+    }
+  });
+
+  function viewer(ids, start = 0, labels = []) {
+    let i = start;
+    const v = document.createElement('div');
+    v.className = 'viewer';
+    const draw = () => {
+      v.innerHTML = `<div class="vt"><button class="icon-btn" data-x aria-label="Đóng">${ic('x')}</button>
+        <div class="grow">${esc(labels[i] || '')} ${ids.length > 1 ? `· ${i + 1}/${ids.length}` : ''}</div>
+        <a class="icon-btn" href="${fileUrl(ids[i])}" target="_blank" rel="noopener" aria-label="Mở ảnh gốc">${ic('download')}</a></div>
+        <div class="vi"><img src="${imgUrl(ids[i], 2000)}" alt="${esc(labels[i] || 'Ảnh')}"></div>`;
+      $('[data-x]', v).onclick = () => v.remove();
+    };
+    draw();
+    let x0 = null;
+    v.addEventListener('touchstart', (e) => { if (e.touches.length === 1) x0 = e.touches[0].clientX; }, { passive: true });
+    v.addEventListener('touchend', (e) => {
+      if (x0 === null) return;
+      const dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if (Math.abs(dx) > 60 && ids.length > 1) { i = (i + (dx < 0 ? 1 : -1) + ids.length) % ids.length; draw(); }
+    });
+    document.body.appendChild(v);
+  }
+
+  /* ======================= session ======================= */
+  function saveSession(token, user) {
+    S.token = token; S.user = user;
+    localStorage.setItem(LS.token, token);
+    localStorage.setItem(LS.user, JSON.stringify(user));
+  }
+  function logout(expired) {
+    localStorage.removeItem(LS.token); localStorage.removeItem(LS.user); localStorage.removeItem(LS.boot);
+    S.token = ''; S.user = null; S.boot = null; S.issues = null; S.users = null; S.details = {};
+    sheetStack.slice().forEach((s) => s.close());
+    renderLogin(expired ? 'Phiên đăng nhập đã hết hạn, đăng nhập lại nhé.' : '');
+  }
+
+  function renderLogin(msg = '') {
+    document.body.style.overflow = '';
+    $('#app').innerHTML = `
+      <main class="login">
+        <form class="login-card glass" autocomplete="on" novalidate>
+          <div class="logo logo-float">SOS</div>
+          <h1>Zone 1 · Hồ Chí Minh</h1>
+          <p class="sub">Thông tin cửa hàng, POG và vấn đề cần xử lý của team sales.</p>
+          <label class="field"><span>Tên đăng nhập</span><input class="input" name="u" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+          <label class="field"><span>Mật khẩu</span><input class="input" name="p" type="password" autocomplete="current-password" required></label>
+          <div class="form-error">${esc(msg)}</div>
+          <button class="btn btn-primary btn-block" type="submit">Đăng nhập</button>
+          ${MOCK ? `<p class="sub" style="margin:14px 0 0;text-align:center">Bản chạy thử: đăng nhập <b>sr</b>, <b>ss</b>, <b>kam</b> hoặc <b>admin</b>, mật khẩu bất kỳ.</p>` : ''}
+        </form>
+      </main>`;
+    const f = $('form');
+    f.u.focus();
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('button[type=submit]', f), errEl = $('.form-error', f);
+      errEl.textContent = '';
+      if (!f.u.value.trim() || !f.p.value) { errEl.textContent = 'Nhập tên đăng nhập và mật khẩu'; f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake'); return; }
+      busy(btn, true, 'Đang đăng nhập…');
+      try {
+        const r = await api('login', { username: f.u.value.trim(), password: f.p.value });
+        saveSession(r.token, r.user);
+        buzz(12);
+        if (r.user.mustChange) { busy(btn, false); openChangePassword(true); return; }
+        await start();
+      } catch (err) {
+        busy(btn, false);
+        errEl.textContent = err.message;
+        f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake');
+      }
+    };
+  }
+
+  function openChangePassword(forced) {
+    if ($('.sheet-wrap[data-pw]')) return;
+    const sh = openSheet({
+      title: forced ? 'Đặt mật khẩu mới' : 'Đổi mật khẩu',
+      sub: forced ? 'Lần đầu đăng nhập, bạn cần đổi mật khẩu tạm.' : '',
+      body: `<form id="pwf" novalidate>
+        <label class="field"><span>Mật khẩu hiện tại</span><input class="input" name="o" type="password" autocomplete="current-password"></label>
+        <label class="field"><span>Mật khẩu mới (tối thiểu 6 ký tự)</span><input class="input" name="n" type="password" autocomplete="new-password"></label>
+        <label class="field"><span>Nhập lại mật khẩu mới</span><input class="input" name="c" type="password" autocomplete="new-password"></label>
+        <div class="form-error"></div></form>`,
+      foot: `<button class="btn btn-primary" id="pwSave">${ic('lock', 'icon-sm')} Lưu mật khẩu</button>`,
+      onClose: () => { if (forced && S.user && S.user.mustChange) logout(); }
+    });
+    sh.el.dataset.pw = '1';
+    const f = $('#pwf', sh.el), err = $('.form-error', sh.el), btn = $('#pwSave', sh.el);
+    btn.onclick = async () => {
+      err.textContent = '';
+      if (f.n.value.length < 6) { err.textContent = 'Mật khẩu mới tối thiểu 6 ký tự'; return; }
+      if (f.n.value !== f.c.value) { err.textContent = 'Hai lần nhập mật khẩu mới chưa khớp'; return; }
+      busy(btn, true);
+      try {
+        const r = await api('changePassword', { oldPassword: f.o.value, newPassword: f.n.value });
+        saveSession(r.token, r.user);
+        sh.close();
+        toast('Đã đổi mật khẩu');
+        if (forced) await start();
+      } catch (e) { busy(btn, false); err.textContent = e.message; }
+    };
+  }
+
+  /* ======================= boot ======================= */
+  async function start() {
+    const cached = localStorage.getItem(LS.boot);
+    if (cached && !S.boot) {
+      try { S.boot = JSON.parse(cached); renderShell(); } catch (e) {}
+    }
+    if (!S.boot) renderShell(true);
+    try {
+      await loadBoot();
+    } catch (e) {
+      if (e.code !== 'AUTH' && e.code !== 'MUST_CHANGE') toast(e.message, 'err');
+    }
+  }
+  async function loadBoot(hard) {
+    if (hard) await api('refresh');
+    const b = await api('bootstrap');
+    S.boot = b; S.user = b.user;
+    localStorage.setItem(LS.user, JSON.stringify(b.user));
+    try { localStorage.setItem(LS.boot, JSON.stringify(b)); } catch (e) {}
+    if (!S.storeMode) S.storeMode = b.user.role === 'sr' ? 'today' : 'near';
+    renderShell();
+  }
+
+  const TABS = [
+    { id: 'stores', label: 'Cửa hàng', icon: 'store' },
+    { id: 'issues', label: 'Vấn đề', icon: 'issue' },
+    { id: 'contact', label: 'Liên hệ', icon: 'contact' },
+    { id: 'pog', label: 'POG', icon: 'pog' }
+  ];
+
+  function renderShell(loading) {
+    const u = S.user || {};
+    const badge = S.boot && S.boot.badge ? S.boot.badge.myOpen : 0;
+    $('#app').innerHTML = `
+      <div class="shell">
+        <header class="topbar glass">
+          <div class="brand"><b>SOS</b><small>Zone 1 · ${esc(u.roleLabel || '')}</small></div>
+          <button class="icon-btn" id="refreshBtn" aria-label="Làm mới dữ liệu">${ic('refresh')}</button>
+          <button class="avatar press" id="meBtn" aria-label="Tài khoản">${esc(initials(u.name))}</button>
+        </header>
+        <main class="main" id="view"></main>
+        <nav class="tabbar glass" aria-label="Điều hướng">
+          <span class="tab-ind"></span>
+          ${TABS.map((t) => `<button class="tab ${S.tab === t.id ? 'active' : ''}" data-tab="${t.id}" aria-label="${t.label}">${ic(t.icon)}<span>${t.label}</span>${t.id === 'issues' && badge ? `<span class="badge">${badge}</span>` : ''}</button>`).join('')}
+        </nav>
+      </div>`;
+    $$('.tab').forEach((b) => (b.onclick = () => { buzz(6); setTab(b.dataset.tab); }));
+    $('#refreshBtn').onclick = async (e) => {
+      const b = e.currentTarget;
+      b.style.transition = 'transform .8s var(--ease)'; b.style.transform = 'rotate(360deg)';
+      try { await loadBoot(true); S.issues = null; S.details = {}; toast('Đã cập nhật dữ liệu mới nhất'); } catch (err) { toast(err.message, 'err'); }
+      setTimeout(() => { b.style.transform = ''; }, 820);
+    };
+    $('#meBtn').onclick = openMenu;
+    moveInd();
+    if (loading) { $('#view').innerHTML = `<div class="cards">${'<div class="skel"></div>'.repeat(6)}</div>`; return; }
+    renderView();
+  }
+  function moveInd() {
+    const ind = $('.tab-ind'), act = $('.tab.active');
+    if (!ind || !act) return;
+    const desktop = matchMedia('(min-width:1024px)').matches;
+    if (desktop) { ind.style.transform = `translateY(${act.offsetTop}px)`; ind.style.width = ''; }
+    else { ind.style.width = act.offsetWidth + 'px'; ind.style.transform = `translateX(${act.offsetLeft - 6}px)`; }
+  }
+  addEventListener('resize', () => moveInd());
+  function setTab(id) {
+    if (S.tab === id) { scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    S.tab = id;
+    $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === id));
+    moveInd();
+    scrollTo({ top: 0 });
+    renderView();
+  }
+  function renderView() {
+    const v = $('#view');
+    if (!v || !S.boot) return;
+    v.classList.remove('view-enter'); void v.offsetWidth; v.classList.add('view-enter');
+    const fab = $('.fab'); if (fab) fab.remove();
+    if (S.tab === 'stores') renderStores();
+    else if (S.tab === 'issues') renderIssues();
+    else renderProgress(S.tab);
+  }
+  function updateBadge() {
+    const t = $('.tab[data-tab=issues]');
+    if (!t) return;
+    const n = S.boot.badge.myOpen;
+    let b = $('.badge', t);
+    if (!n) { b && b.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.className = 'badge'; t.appendChild(b); }
+    b.textContent = n;
+  }
+
+  function openMenu() {
+    if ($('.menu')) { $('.menu').remove(); return; }
+    const u = S.user;
+    const m = document.createElement('div');
+    m.className = 'menu glass';
+    m.innerHTML = `<div class="me"><b>${esc(u.name)}</b><small>${esc(u.roleLabel)} · ${esc(u.username)}</small></div>
+      ${u.can.admin ? `<button data-a="admin">${ic('shield')} Quản lý tài khoản</button>` : ''}
+      <button data-a="pw">${ic('lock')} Đổi mật khẩu</button>
+      <button data-a="out">${ic('logout')} Đăng xuất</button>`;
+    document.body.appendChild(m);
+    const off = (e) => { if (!m.contains(e.target) && e.target.id !== 'meBtn') { m.remove(); document.removeEventListener('click', off, true); } };
+    setTimeout(() => document.addEventListener('click', off, true));
+    m.onclick = (e) => {
+      const a = e.target.closest('button'); if (!a) return;
+      m.remove();
+      if (a.dataset.a === 'pw') openChangePassword(false);
+      if (a.dataset.a === 'out') logout();
+      if (a.dataset.a === 'admin') openAdmin();
+    };
+  }
+
+  /* ======================= stores ======================= */
+  const isSR = () => S.user && S.user.role === 'sr';
+  function storeStats(list) {
+    const ct = list.filter((s) => s.contact.status === 'done').length;
+    const pogApp = list.filter((s) => s.pog !== 'na');
+    const pg = pogApp.filter((s) => s.pog === 'done').length;
+    return { total: list.length, ct, pogTotal: pogApp.length, pg };
+  }
+  function todayRoute() {
+    const t = S.boot.today;
+    return S.boot.stores.filter((s) => same(s.mcp, S.user.name) && s.days.includes(t.weekday) && s.weeks.includes(t.week));
+  }
+  const WD = { 1: 'Chủ nhật', 2: 'Thứ Hai', 3: 'Thứ Ba', 4: 'Thứ Tư', 5: 'Thứ Năm', 6: 'Thứ Sáu', 7: 'Thứ Bảy' };
+
+  function requestGeo(force) {
+    if (S.geoState === 'asking' || (S.geo && !force)) return Promise.resolve(S.geo);
+    if (!navigator.geolocation) { S.geoState = 'denied'; return Promise.resolve(null); }
+    S.geoState = 'asking';
+    return new Promise((res) => {
+      navigator.geolocation.getCurrentPosition(
+        (p) => { S.geo = { lat: p.coords.latitude, lng: p.coords.longitude, at: Date.now() }; S.geoState = 'ok'; res(S.geo); },
+        () => { S.geoState = 'denied'; res(null); },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+      );
+    });
+  }
+  function withDist(list) {
+    return list.map((s) => Object.assign({}, s, { km: S.geo && s.lat != null ? haversine(S.geo, s) : null }));
+  }
+
+  function renderStores() {
+    const v = $('#view');
+    const all = S.boot.stores;
+    const u = S.user, sr = isSR();
+    const t = S.boot.today;
+    const scope = sr ? all : all;
+    const st = storeStats(scope);
+    const route = sr ? todayRoute() : [];
+    const k1 = sr ? { v: route.length, l: 'Tuyến hôm nay', c: 'var(--sky)', w: null } : { v: st.total, l: 'Cửa hàng', c: 'var(--sky)', w: null };
+    const ctP = pct(st.ct, st.total), pgP = pct(st.pg, st.pogTotal);
+    const modes = sr ? [['today', 'Tuyến hôm nay'], ['filter', 'Lọc cửa hàng']] : [['near', 'Gần tôi'], ['filter', 'Lọc cửa hàng']];
+    v.innerHTML = `
+      <div class="greet"><div><h2>Chào ${esc(firstName(u.name))}</h2><p>${WD[t.weekday]}, ${fmtDT(t.date, false)} · tuần ${t.week} của tháng</p></div></div>
+      <div class="kpis stagger">
+        <button class="kpi glass press" style="--i:0;--c:${k1.c}" data-go="${sr ? 'today' : 'filter'}"><div class="v num" data-to="${k1.v}">0</div><div class="l">${k1.l}</div></button>
+        <button class="kpi glass press" style="--i:1;--c:var(--mint)" data-go="contact"><div class="v num"><span data-to="${ctP}">0</span><small>%</small></div><div class="l">Liên hệ ${st.ct}/${st.total}</div><div class="bar"><i data-w="${ctP}%"></i></div></button>
+        <button class="kpi glass press" style="--i:2;--c:var(--iris)" data-go="pog"><div class="v num"><span data-to="${pgP}">0</span><small>%</small></div><div class="l">POG ${st.pg}/${st.pogTotal}</div><div class="bar"><i data-w="${pgP}%"></i></div></button>
+      </div>
+      <div class="seg glass" role="tablist">${modes.map(([id, l]) => `<button role="tab" data-mode="${id}" class="${S.storeMode === id ? 'on' : ''}">${l}</button>`).join('')}<span class="thumb"></span></div>
+      <div id="storeArea"></div>`;
+    $$('.kpi', v).forEach((b) => (b.onclick = () => {
+      const g = b.dataset.go;
+      if (g === 'contact' || g === 'pog') setTab(g); else { S.storeMode = g; renderStores(); }
+    }));
+    $$('.seg button', v).forEach((b) => (b.onclick = () => { buzz(6); S.storeMode = b.dataset.mode; S.storeLimit = 40; placeThumb($('.seg', v)); renderStoreArea(); }));
+    placeThumb($('.seg', v));
+    animateIn(v);
+    renderStoreArea();
+  }
+  function placeThumb(seg) {
+    $$('button', seg).forEach((b) => b.classList.toggle('on', b.dataset.mode === S.storeMode));
+    const cur = $('button.on', seg), th = $('.thumb', seg);
+    if (cur && th) { th.style.width = cur.offsetWidth + 'px'; th.style.transform = `translateX(${cur.offsetLeft - 4}px)`; }
+  }
+
+  function storeCard(s, i, showDist) {
+    const ct = s.contact.status === 'done' ? '<span class="tag done">Liên hệ</span>' : '<span class="tag todo">Chưa có liên hệ</span>';
+    const pg = s.pog === 'done' ? '<span class="tag done">POG</span>' : s.pog === 'na' ? '<span class="tag na">Không áp dụng POG</span>' : '<span class="tag todo">Chưa có POG</span>';
+    const dist = showDist && s.km != null ? `<div class="dist">${fmtKm(s.km)}<small>cách bạn</small></div>` : `<span style="color:var(--muted)">${ic('chev', 'icon-sm')}</span>`;
+    return `<button class="store card" style="--i:${i};--cc:${chainColor(s.chain)}" data-code="${esc(s.code)}">
+      <span class="chain-av">${esc(chainAbbr(s.chain))}</span>
+      <span class="body"><span class="name" style="display:block">${esc(s.name)}</span>
+        <span class="meta" style="display:block">${esc(s.code)} · ${esc(s.district || s.province)}${!isSR() && s.sr ? ' · ' + esc(s.sr) : ''}</span>
+        <span class="tags">${ct}${pg}</span></span>${dist}</button>`;
+  }
+  function bindStoreCards(root) {
+    $$('.store[data-code]', root).forEach((b) => (b.onclick = () => { buzz(6); openStore(b.dataset.code); }));
+  }
+
+  async function renderStoreArea() {
+    const area = $('#storeArea');
+    if (!area) return;
+    const mode = S.storeMode;
+    if (mode === 'today') {
+      const t = S.boot.today;
+      let list = todayRoute();
+      if (!list.length) {
+        area.innerHTML = `<div class="empty">${emptyArt('route')}<b>Hôm nay không có cửa hàng trong tuyến</b>${WD[t.weekday]}, tuần ${t.week}. Chuyển sang "Lọc cửa hàng" để xem toàn bộ cửa hàng của bạn.</div>`;
+        return;
+      }
+      if (S.geoState === 'idle') requestGeo().then(() => S.storeMode === 'today' && renderStoreArea());
+      list = withDist(list);
+      if (S.geo) list.sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9));
+      const done = list.filter((s) => s.contact.status === 'done' && (s.pog === 'done' || s.pog === 'na')).length;
+      area.innerHTML = `
+        ${geoNotice()}
+        <div class="list-meta"><span><b>${list.length}</b> cửa hàng · ${WD[t.weekday]} tuần ${t.week}</span><span>${done}/${list.length} đủ liên hệ và POG</span></div>
+        <div class="cards grid-2 stagger">${list.map((s, i) => storeCard(s, i, true)).join('')}</div>`;
+      bindStoreCards(area); bindGeoNotice(area);
+      return;
+    }
+    if (mode === 'near') {
+      if (S.geoState === 'idle') {
+        area.innerHTML = `<div class="cards">${'<div class="skel"></div>'.repeat(4)}</div>`;
+        await requestGeo();
+        if (S.storeMode !== 'near') return;
+      }
+      if (!S.geo) {
+        area.innerHTML = geoNotice() + `<div class="empty">${emptyArt('pin')}<b>Cần vị trí để tìm cửa hàng gần bạn</b>Cho phép trình duyệt dùng vị trí, hoặc chuyển sang "Lọc cửa hàng".</div>`;
+        bindGeoNotice(area);
+        return;
+      }
+      const list = withDist(S.boot.stores).filter((s) => s.km != null).sort((a, b) => a.km - b.km).slice(0, 10);
+      area.innerHTML = `<div class="list-meta"><span><b>10</b> cửa hàng gần bạn nhất</span><button class="chip" id="reGeo">${ic('target', 'icon-sm')} Cập nhật vị trí</button></div>
+        <div class="cards grid-2 stagger">${list.map((s, i) => storeCard(s, i, true)).join('')}</div>`;
+      $('#reGeo').onclick = async () => { await requestGeo(true); renderStoreArea(); toast('Đã cập nhật vị trí', 'info'); };
+      bindStoreCards(area);
+      return;
+    }
+    renderFilterList(area);
+  }
+  function emptyArt(icon) { return `<div class="art">${ic(icon)}</div>`; }
+  function geoNotice() {
+    if (S.geoState === 'denied') return `<div class="notice warn">${ic('pin')}<span>Chưa bật vị trí nên chưa tính được khoảng cách.</span><button class="chip" data-geo style="margin-left:auto">Thử lại</button></div>`;
+    return '';
+  }
+  function bindGeoNotice(root) {
+    const b = $('[data-geo]', root);
+    if (b) b.onclick = async () => { S.geoState = 'idle'; await requestGeo(true); renderStoreArea(); };
+  }
+
+  const FILTER_DEFS = () => {
+    const base = [['chain', 'Chuỗi'], ['province', 'Tỉnh/Thành'], ['district', 'Quận/Huyện']];
+    return isSR() ? base : base.concat([['ss', 'Sales Sup'], ['sr', 'Sales Rep']]);
+  };
+  function filteredStores() {
+    const f = S.filters, q = fold(f.q);
+    return S.boot.stores.filter((s) => {
+      if (f.chain.length && !f.chain.includes(s.chain)) return false;
+      if (f.province.length && !f.province.includes(s.province)) return false;
+      if (f.district.length && !f.district.includes(s.district)) return false;
+      if (f.ss.length && !f.ss.includes(s.ss)) return false;
+      if (f.sr.length && !f.sr.includes(s.sr)) return false;
+      if (q && !fold(s.name + ' ' + s.code + ' ' + s.street + ' ' + s.district).includes(q)) return false;
+      return true;
+    });
+  }
+  function filterOptions(key) {
+    let src = S.boot.stores;
+    if (key === 'district' && S.filters.province.length) src = src.filter((s) => S.filters.province.includes(s.province));
+    return uniq(src.map((s) => s[key]));
+  }
+  function renderFilterList(area) {
+    const list = withDist(filteredStores());
+    const shown = list.slice(0, S.storeLimit);
+    const f = S.filters;
+    area.innerHTML = `
+      <div class="search">${ic('search')}<input class="input" id="q" type="search" placeholder="Tìm tên, mã hoặc địa chỉ cửa hàng" value="${esc(f.q)}" autocomplete="off"></div>
+      <div class="chips">${FILTER_DEFS().map(([k, l]) => `<button class="chip ${f[k].length ? 'on' : ''}" data-f="${k}">${l}${f[k].length ? ` <span class="n">${f[k].length}</span>` : ''}</button>`).join('')}
+        ${Object.keys(f).some((k) => k !== 'q' && f[k].length) ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
+      <div class="list-meta"><span><b>${list.length}</b> cửa hàng</span>${S.user.can.export ? `<button class="chip" id="expStores">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
+      <div class="cards grid-2 stagger" id="storeList">${shown.length ? shown.map((s, i) => storeCard(s, i, !!S.geo)).join('') : `<div class="empty">${emptyArt('search')}<b>Không có cửa hàng phù hợp</b>Thử bỏ bớt điều kiện lọc.</div>`}</div>
+      ${list.length > shown.length ? `<div style="text-align:center;margin:14px 0"><button class="btn btn-ghost" id="more">Xem thêm ${Math.min(40, list.length - shown.length)} cửa hàng</button></div>` : ''}`;
+    const q = $('#q', area);
+    let tmr;
+    q.oninput = () => { clearTimeout(tmr); tmr = setTimeout(() => { S.filters.q = q.value; S.storeLimit = 40; const pos = q.selectionStart; renderFilterList(area); const nq = $('#q', area); nq.focus(); nq.setSelectionRange(pos, pos); }, 220); };
+    $$('[data-f]', area).forEach((b) => (b.onclick = () => openFilterPicker(b.dataset.f, area)));
+    const clr = $('[data-clear]', area);
+    if (clr) clr.onclick = () => { Object.keys(S.filters).forEach((k) => { if (k !== 'q') S.filters[k] = []; }); renderFilterList(area); };
+    const more = $('#more', area);
+    if (more) more.onclick = () => { S.storeLimit += 40; renderFilterList(area); };
+    const ex = $('#expStores', area);
+    if (ex) ex.onclick = () => exportStores(list);
+    bindStoreCards(area);
+  }
+  function openFilterPicker(key, area) {
+    const label = FILTER_DEFS().find((d) => d[0] === key)[1];
+    const opts = filterOptions(key);
+    const sel = new Set(S.filters[key]);
+    const counts = {};
+    S.boot.stores.forEach((s) => { counts[s[key]] = (counts[s[key]] || 0) + 1; });
+    const sh = openSheet({
+      title: label, sub: 'Chọn một hoặc nhiều',
+      body: `${opts.length > 8 ? `<div class="search">${ic('search')}<input class="input" id="fq" placeholder="Tìm ${label.toLowerCase()}"></div>` : ''}
+        <div id="opts">${opts.map((o) => `<button class="pick ${sel.has(o) ? 'on' : ''}" data-v="${esc(o)}"><span class="box">${ic('check')}</span>${esc(o)}<span class="sub">${counts[o] || 0}</span></button>`).join('')}</div>`,
+      foot: `<button class="btn btn-ghost" id="fClear">Bỏ chọn</button><button class="btn btn-primary" id="fApply">Áp dụng</button>`
+    });
+    $$('.pick', sh.el).forEach((b) => (b.onclick = () => { buzz(5); const v = b.dataset.v; sel.has(v) ? sel.delete(v) : sel.add(v); b.classList.toggle('on'); }));
+    const fq = $('#fq', sh.el);
+    if (fq) fq.oninput = () => { const q = fold(fq.value); $$('.pick', sh.el).forEach((b) => b.classList.toggle('hidden', !fold(b.dataset.v).includes(q))); };
+    $('#fClear', sh.el).onclick = () => { sel.clear(); $$('.pick', sh.el).forEach((b) => b.classList.remove('on')); };
+    $('#fApply', sh.el).onclick = () => {
+      S.filters[key] = Array.from(sel);
+      if (key === 'province') S.filters.district = S.filters.district.filter((d) => S.boot.stores.some((s) => s.district === d && (!sel.size || sel.has(s.province))));
+      S.storeLimit = 40;
+      sh.close();
+      renderFilterList(area);
+    };
+  }
+
+  /* ---------- store detail ---------- */
+  function storeByCode(code) { return S.boot.stores.find((s) => String(s.code) === String(code)); }
+  function replaceStore(ns) {
+    const i = S.boot.stores.findIndex((s) => s.code === ns.code);
+    if (i >= 0) S.boot.stores[i] = Object.assign({}, S.boot.stores[i], ns);
+    try { localStorage.setItem(LS.boot, JSON.stringify(S.boot)); } catch (e) {}
+  }
+
+  async function openStore(code, tab = 'contact') {
+    const s0 = storeByCode(code);
+    if (!s0) return;
+    const sh = openSheet({ title: '', body: '<div class="skel" style="height:150px"></div>', cls: 'store-sheet', wide: true });
+    $('.sheet-head', sh.el).style.paddingBottom = '0';
+    let cur = tab;
+    const draw = (d) => {
+      const s = storeByCode(code) || s0;
+      const addr = [s.street, s.ward, s.district, s.province].filter(Boolean).join(', ');
+      const maps = s.lat != null ? `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.name + ' ' + addr)}`;
+      const km = S.geo && s.lat != null ? fmtKm(haversine(S.geo, s)) : '';
+      sh.body.innerHTML = `
+        <div class="hero" style="--cc:${chainColor(s.chain)}">
+          <div class="chainname">${esc(s.chain)} · ${esc(s.code)}${s.tier ? ' · hạng ' + esc(s.tier) : ''}</div>
+          <h3>${esc(s.name)}</h3>
+          <div class="addr">${esc(addr)}${km ? ' · cách ' + km : ''}</div>
+          <div class="acts">
+            <a href="${maps}" target="_blank" rel="noopener">${ic('nav', 'icon-sm')} Chỉ đường</a>
+            ${s.contact.phone ? `<a href="tel:${esc(s.contact.phone)}">${ic('phone', 'icon-sm')} Gọi ${esc(firstName(s.contact.name))}</a>` : ''}
+            <button data-new-issue>${ic('issue', 'icon-sm')} Báo vấn đề</button>
+          </div>
+        </div>
+        <div class="tabs2" id="st2">${[['contact', 'Liên hệ'], ['assort', 'Assortment'], ['ctkm', 'CTKM'], ['pog', 'POG']].map(([k, l]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}<span class="thumb"></span></div>
+        <div id="stPane"></div>`;
+      $('[data-new-issue]', sh.body).onclick = () => openIssueCreate(s.code);
+      const tabsEl = $('#st2', sh.body);
+      const place = () => { const on = $('button.on', tabsEl), th = $('.thumb', tabsEl); th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft - 4}px)`; };
+      $$('button', tabsEl).forEach((b) => (b.onclick = () => { buzz(5); cur = b.dataset.k; $$('button', tabsEl).forEach((x) => x.classList.toggle('on', x === b)); place(); pane(); }));
+      requestAnimationFrame(place);
+      const pane = () => {
+        const p = $('#stPane', sh.body);
+        const st = storeByCode(code) || s0;
+        p.className = 'pane'; void p.offsetWidth;
+        if (cur === 'contact') p.innerHTML = contactPane(st);
+        if (cur === 'assort') p.innerHTML = assortPane(d);
+        if (cur === 'ctkm') p.innerHTML = ctkmPane(d);
+        if (cur === 'pog') p.innerHTML = pogPane(st, d);
+        bindPane(p, st, d);
+      };
+      pane();
+      sh.redraw = () => draw(d);
+    };
+    try {
+      const d = S.details[code] || await api('storeDetail', { code });
+      S.details[code] = d;
+      if (d.store) replaceStore(d.store);
+      draw(d);
+    } catch (e) {
+      sh.body.innerHTML = `<div class="empty">${emptyArt('store')}<b>Không tải được cửa hàng</b>${esc(e.message)}</div>`;
+    }
+    return sh;
+
+    function bindPane(p, st, d) {
+      const ub = $('[data-upd-contact]', p);
+      if (ub) ub.onclick = () => openContactForm(st, () => sh.redraw());
+      const ab = $('#aq', p);
+      if (ab) ab.oninput = () => { const q = fold(ab.value); $$('.sku', p).forEach((r) => r.classList.toggle('hidden', !fold(r.textContent).includes(q))); };
+      $$('[data-ctf]', p).forEach((b) => (b.onclick = () => { S.ctkmFilter = b.dataset.ctf; $('#stPane', sh.body).innerHTML = ctkmPane(d); bindPane($('#stPane', sh.body), st, d); }));
+      $$('[data-slot]', p).forEach((b) => (b.onclick = () => { const ids = JSON.parse(b.dataset.all); viewer(ids, Number(b.dataset.idx), JSON.parse(b.dataset.labels)); }));
+      const pu = $('[data-pog-up]', p);
+      if (pu) pu.onclick = () => openPogUpload(st, d, (pog) => { d.pog = Object.assign(d.pog, pog); sh.redraw(); setTimeout(() => { const t2 = $('#st2 button[data-k=pog]', sh.body); t2 && t2.click(); }, 30); });
+      const hb = $('[data-hist]', p);
+      if (hb) hb.onclick = () => loadHistory(st, $('#histBox', p), hb);
+    }
+  }
+
+  function contactPane(s) {
+    const c = s.contact;
+    const tag = c.status === 'done' ? '<span class="tag done">Đã cập nhật</span>' : '<span class="tag todo">Chưa có</span>';
+    return `<div class="section-t"><h4>Người liên hệ</h4>${tag}</div>
+      <div class="card"><dl class="kv">
+        <dt>Họ tên</dt><dd>${esc(c.name) || '—'}</dd>
+        <dt>Số điện thoại</dt><dd>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : '—'}</dd>
+        <dt>Chức vụ</dt><dd>${esc(c.title) || '—'}</dd>
+        <dt>Ghi chú</dt><dd>${esc(c.note) || '—'}</dd>
+        <dt>Cập nhật</dt><dd>${c.at ? esc(c.at) + ' · ' + esc(c.by) : '—'}</dd>
+      </dl></div>
+      <div class="section-t"><h4>Phụ trách</h4></div>
+      <div class="card"><dl class="kv">
+        <dt>Sales Rep</dt><dd>${esc(s.sr) || '—'}</dd><dt>Sales Sup</dt><dd>${esc(s.ss) || '—'}</dd><dt>KAM</dt><dd>${esc(s.kam) || '—'}</dd>
+        <dt>Tuyến</dt><dd>${s.days.length ? 'Thứ ' + s.days.map((d) => (d === 1 ? 'CN' : d)).join(', ') + ' · tuần ' + s.weeks.join(', ') : 'Chưa xếp tuyến'}</dd>
+      </dl></div>
+      ${s.canEdit ? `<div style="margin-top:16px"><button class="btn btn-primary btn-block" data-upd-contact>${ic('edit', 'icon-sm')} Cập nhật liên hệ</button></div>` : ''}`;
+  }
+  function assortPane(d) {
+    const a = d.assortment || [];
+    if (!a.length) return `<div class="empty">${emptyArt('pog')}<b>Chưa có assortment</b>Cửa hàng này chưa có danh sách sản phẩm.</div>`;
+    const brandOf = (n) => /cleo/i.test(n) ? ['Cleo', 'var(--rose)'] : /bigen/i.test(n) ? ['Bigen', 'var(--iris)'] : ['Khác', 'var(--muted)'];
+    const nB = a.filter((x) => brandOf(x.name)[0] === 'Bigen').length, nC = a.filter((x) => brandOf(x.name)[0] === 'Cleo').length;
+    return `<div class="section-t"><h4>${a.length} sản phẩm</h4><span>Bigen ${nB} · Cleo ${nC}</span></div>
+      ${a.length > 8 ? `<div class="search">${ic('search')}<input class="input" id="aq" placeholder="Tìm sản phẩm"></div>` : ''}
+      <div class="card">${a.map((x) => { const [, col] = brandOf(x.name); return `<div class="sku"><span class="bd" style="background:${col}"></span><span class="code">${esc(x.id)}</span><span>${esc(x.name)}</span></div>`; }).join('')}</div>`;
+  }
+  function ctkmPane(d) {
+    const all = d.ctkm || [];
+    if (!all.length) return `<div class="empty">${emptyArt('clock')}<b>Chuỗi này chưa có CTKM</b>Khi có chương trình mới sẽ hiện ở đây.</div>`;
+    const f = S.ctkmFilter || 'now';
+    const cnt = { now: all.filter((c) => c.state === 'active' || c.state === 'unknown').length, next: all.filter((c) => c.state === 'upcoming').length, past: all.filter((c) => c.state === 'ended').length };
+    const list = all.filter((c) => (f === 'now' ? c.state === 'active' || c.state === 'unknown' : f === 'next' ? c.state === 'upcoming' : c.state === 'ended'));
+    const st = { active: '<span class="tag done">Đang chạy</span>', upcoming: '<span class="tag warn">Sắp tới</span>', ended: '<span class="tag na">Đã kết thúc</span>', unknown: '<span class="tag info">Chưa rõ ngày</span>' };
+    return `<div class="chips">
+        <button class="chip ${f === 'now' ? 'on' : ''}" data-ctf="now">Đang chạy <span class="n">${cnt.now}</span></button>
+        <button class="chip ${f === 'next' ? 'on' : ''}" data-ctf="next">Sắp tới <span class="n">${cnt.next}</span></button>
+        <button class="chip ${f === 'past' ? 'on' : ''}" data-ctf="past">Đã kết thúc <span class="n">${cnt.past}</span></button></div>
+      <div class="cards stagger">${list.length ? list.map((c, i) => `<div class="card promo" style="--i:${i}">
+        <div class="top"><div><div class="t">${esc(c.sku)}</div><div style="color:var(--muted);font-size:12.5px;margin-top:2px">${esc(c.brand)} · ${esc(c.deal)}</div></div>${c.pct ? `<div class="pct">-${esc(String(c.pct).replace('-', ''))}</div>` : ''}</div>
+        <div class="row">${st[c.state] || ''}<span>${ic('clock', 'icon-sm')} ${esc(c.period)}</span>
+          ${c.price ? `<span class="price"><s>${esc(c.price)}</s> → <b>${esc(c.promo)}</b></span>` : ''}
+          ${c.offer && c.offer !== 'Không áp dụng' ? `<span>Offer: ${esc(c.offer)}</span>` : ''}
+          ${c.barcode ? `<span class="num">${esc(c.barcode)}</span>` : ''}</div>
+        ${c.note ? `<div class="row">${esc(c.note)}</div>` : ''}</div>`).join('') : `<div class="empty"><b>Không có chương trình</b>Thử xem nhóm khác.</div>`}</div>`;
+  }
+  const POG_LABEL = { bigen: 'POG Bigen', cleo: 'POG Cleo', shelf_bigen: 'Quầy kệ Bigen', shelf_cleo: 'Quầy kệ Cleo' };
+  function pogPane(s, d) {
+    const p = d.pog || { slots: {} };
+    const statusTag = p.status === 'done' ? '<span class="tag done">Đã cập nhật POG</span>' : p.status === 'na' ? '<span class="tag na">Không áp dụng POG</span>' : '<span class="tag todo">Chưa cập nhật POG</span>';
+    const slotGrid = (types) => {
+      const items = [];
+      types.forEach((t) => (p.slots[t] || ['', '']).forEach((id, j) => items.push({ id, label: POG_LABEL[t] + ' ' + (j + 1) })));
+      const ids = items.filter((x) => x.id).map((x) => x.id), labels = items.filter((x) => x.id).map((x) => x.label);
+      return `<div class="pog-grid stagger">${items.map((x, i) => x.id
+        ? `<button class="slot has" style="--i:${i}" data-slot data-idx="${ids.indexOf(x.id)}" data-all='${esc(JSON.stringify(ids))}' data-labels='${esc(JSON.stringify(labels))}'><img loading="lazy" src="${imgUrl(x.id, 700)}" alt="${esc(x.label)}"><span class="lbl">${esc(x.label)}</span></button>`
+        : `<div class="slot" style="--i:${i}">${esc(x.label)}<br>chưa có ảnh</div>`).join('')}</div>`;
+    };
+    const hasShelf = ['shelf_bigen', 'shelf_cleo'].some((t) => (p.slots[t] || []).some(Boolean));
+    return `<div class="section-t"><h4>POG chuẩn</h4>${statusTag}</div>
+      ${p.note ? `<div class="notice">${ic('chat')}<span>${esc(p.note)}</span></div>` : ''}
+      ${slotGrid(['bigen', 'cleo'])}
+      ${s.canEdit ? `<div style="margin-top:14px"><button class="btn btn-primary btn-block" data-pog-up>${ic('camera', 'icon-sm')} Cập nhật POG</button></div>` : ''}
+      ${hasShelf ? `<div class="section-t"><h4>Ảnh quầy kệ thực tế</h4><span>chỉ xem</span></div>${slotGrid(['shelf_bigen', 'shelf_cleo'])}` : ''}
+      <div class="section-t"><h4>Lịch sử ảnh</h4><span>${p.photoCount ? p.photoCount + ' ảnh trên Drive' : ''}</span></div>
+      <div id="histBox"><button class="btn btn-ghost btn-block" data-hist>${ic('history', 'icon-sm')} Xem ảnh cũ</button></div>`;
+  }
+  async function loadHistory(s, box, btn) {
+    busy(btn, true, 'Đang tải…');
+    try {
+      const h = await api('pogHistory', { code: s.code });
+      if (!h.files.length) { box.innerHTML = '<div class="empty" style="padding:14px">Chưa có ảnh nào.</div>'; return; }
+      const ids = h.files.map((f) => f.id), labels = h.files.map((f) => f.label + ' · ' + f.at + (f.by ? ' · ' + f.by : ''));
+      box.innerHTML = `<div class="hist stagger">${h.files.map((f, i) => `<button style="--i:${i}" data-i="${i}"><img loading="lazy" src="${imgUrl(f.id, 300)}" alt=""><span>${esc(f.label)}<br>${esc(f.at.slice(0, 10))}</span></button>`).join('')}</div>`;
+      $$('button[data-i]', box).forEach((b) => (b.onclick = () => viewer(ids, Number(b.dataset.i), labels)));
+    } catch (e) { busy(btn, false); toast(e.message, 'err'); }
+  }
+
+  function openContactForm(s, done) {
+    const c = s.contact;
+    const titles = S.boot.contactTitles || [];
+    const sh = openSheet({
+      title: 'Cập nhật liên hệ', sub: esc(s.name),
+      body: `<form id="cf" novalidate>
+        <label class="field"><span>Họ tên người liên hệ</span><input class="input" name="name" value="${esc(c.name)}" autocomplete="off"></label>
+        <label class="field"><span>Số điện thoại</span><input class="input" name="phone" type="tel" inputmode="tel" value="${esc(c.phone)}" placeholder="09xx xxx xxx"></label>
+        <div class="field"><span>Chức vụ</span><div class="radio-row" id="titles">${titles.map((t) => `<button type="button" class="chip ${c.title === t ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+          <input class="input" name="title" style="margin-top:8px" value="${esc(c.title)}" placeholder="Hoặc nhập chức vụ khác"></div>
+        <label class="field"><span>Ghi chú</span><textarea class="input" name="note" placeholder="Giờ dễ liên hệ, người thay thế…">${esc(c.note)}</textarea></label>
+        <div class="form-error"></div></form>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="cSave">${ic('check', 'icon-sm')} Lưu liên hệ</button>`
+    });
+    const f = $('#cf', sh.el);
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    $$('#titles .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); $$('#titles .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); f.title.value = b.dataset.t; }));
+    $('#cSave', sh.el).onclick = async (e) => {
+      const btn = e.currentTarget, err = $('.form-error', sh.el);
+      err.textContent = '';
+      const phone = f.phone.value.replace(/[^\d+]/g, '');
+      if (!f.name.value.trim()) { err.textContent = 'Nhập họ tên người liên hệ'; f.name.focus(); return; }
+      if (!/^(\+?84|0)\d{8,10}$/.test(phone)) { err.textContent = 'Số điện thoại chưa đúng (VD 0901234567)'; f.phone.focus(); return; }
+      busy(btn, true);
+      try {
+        const r = await api('updateContact', { code: s.code, name: f.name.value.trim(), phone, title: f.title.value.trim(), note: f.note.value.trim() });
+        const before = storeStats(S.boot.stores);
+        replaceStore(r.store);
+        if (S.details[s.code]) S.details[s.code].store = r.store;
+        sh.close();
+        toast('Đã lưu liên hệ');
+        burst(btn);
+        done && done();
+        afterProgressChange(before);
+        if (S.tab === 'stores') renderStoreAreaSoft();
+      } catch (x) { busy(btn, false); err.textContent = x.message; }
+    };
+  }
+  function renderStoreAreaSoft() {
+    // vẽ lại KPI + danh sách, giữ nguyên chế độ đang xem
+    if (S.tab === 'stores') renderStores();
+  }
+  function afterProgressChange(before) {
+    const now = storeStats(S.boot.stores);
+    if ((before.ct < before.total && now.ct === now.total) || (before.pg < before.pogTotal && now.pg === now.pogTotal)) setTimeout(celebrate, 400);
+  }
+
+  function openPogUpload(s, d, done) {
+    let type = 'bigen';
+    const files = [];
+    const sh = openSheet({
+      title: 'Cập nhật POG', sub: esc(s.name) + ' · ảnh gốc, không nén',
+      body: `<div class="seg glass" id="ptype" style="margin-bottom:14px"><button data-mode="bigen" class="on">POG Bigen</button><button data-mode="cleo">POG Cleo</button><span class="thumb"></span></div>
+        <div class="drop">
+          <label>${ic('camera')}<span>Chụp ảnh</span><input type="file" accept="image/*" capture="environment"></label>
+          <label>${ic('image')}<span>Chọn từ máy</span><input type="file" accept="image/*" multiple></label>
+        </div>
+        <div class="previews" id="pvs"></div>
+        <p style="color:var(--muted);font-size:12.5px;margin:10px 2px">Tối đa 2 ảnh mỗi lần. Ảnh mới thành POG 1, ảnh cũ chuyển xuống POG 2 và vẫn giữ trong lịch sử.</p>
+        <label class="field"><span>Ghi chú POG (không bắt buộc)</span><textarea class="input" id="pnote" placeholder="VD: kệ mới, đã đổi vị trí Cleo"></textarea></label>
+        <div class="form-error"></div>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="pSave" disabled>${ic('up', 'icon-sm')} Tải ảnh lên</button>`
+    });
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    const seg = $('#ptype', sh.el);
+    const place = () => { const on = $('button.on', seg), th = $('.thumb', seg); th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft - 4}px)`; };
+    requestAnimationFrame(place);
+    $$('button', seg).forEach((b) => (b.onclick = () => { type = b.dataset.mode; $$('button', seg).forEach((x) => x.classList.toggle('on', x === b)); place(); buzz(5); }));
+    const pvs = $('#pvs', sh.el), saveBtn = $('#pSave', sh.el);
+    const draw = () => {
+      pvs.innerHTML = files.map((f, i) => `<div class="pv" data-i="${i}"><img src="${f.url}" alt=""><button class="x" data-rm="${i}" aria-label="Bỏ ảnh">${ic('x', 'icon-sm')}</button><span class="sz">${fmtSize(f.file.size)}</span><div class="prog"><i></i></div></div>`).join('');
+      $$('[data-rm]', pvs).forEach((b) => (b.onclick = () => { URL.revokeObjectURL(files[b.dataset.rm].url); files.splice(Number(b.dataset.rm), 1); draw(); }));
+      saveBtn.disabled = !files.length;
+    };
+    $$('.drop input', sh.el).forEach((inp) => (inp.onchange = () => {
+      Array.from(inp.files).forEach((f) => { if (files.length < 2 && /^image\//.test(f.type || 'image/')) files.push({ file: f, url: URL.createObjectURL(f) }); });
+      if (inp.files.length + files.length > 2 && files.length === 2) toast('Mỗi lần tối đa 2 ảnh', 'info');
+      inp.value = '';
+      buzz(8);
+      draw();
+    }));
+    saveBtn.onclick = async () => {
+      const err = $('.form-error', sh.el);
+      err.textContent = '';
+      busy(saveBtn, true, 'Đang tải ảnh…');
+      $$('[data-rm]', pvs).forEach((b) => b.remove());
+      const before = storeStats(S.boot.stores);
+      let pog = null;
+      try {
+        // upload ảnh cũ trước để ảnh chọn đầu tiên nằm ở vị trí 1
+        for (let i = files.length - 1; i >= 0; i--) {
+          const bar = $(`.pv[data-i="${i}"] .prog i`, pvs);
+          const r = await uploadImage(files[i].file, { purpose: 'pog', code: s.code, type, note: i === 0 ? $('#pnote', sh.el).value.trim() : '' }, (p) => { bar.style.width = Math.round(p * 100) + '%'; });
+          bar.style.width = '100%';
+          $(`.pv[data-i="${i}"]`, pvs).classList.add('ok');
+          pog = r.pog;
+        }
+        const note = $('#pnote', sh.el).value.trim();
+        if (note && pog) pog.note = note;
+        replaceStore({ code: s.code, pog: 'done' });
+        S.details[s.code] && (S.details[s.code].store = Object.assign({}, S.details[s.code].store || {}, { pog: 'done' }));
+        toast('Đã cập nhật POG');
+        burst(saveBtn);
+        await sleep(650);
+        sh.close();
+        done && done(pog);
+        afterProgressChange(before);
+        if (S.tab === 'stores') renderStoreAreaSoft();
+      } catch (x) {
+        busy(saveBtn, false);
+        err.textContent = x.message + ' — ảnh đã tải xong vẫn được giữ.';
+      }
+    };
+  }
+
+  /* ======================= issues ======================= */
+  const ISSUE_ST = ['Mở', 'Đang xử lý', 'Trễ hạn', 'Đã chuyển cấp', 'Đóng'];
+  function issueStatus(is) { return is.overdue ? 'Trễ hạn' : is.status; }
+  function statusTag(st) {
+    const m = { 'Mở': 'iris', 'Đang xử lý': 'info', 'Trễ hạn': 'todo', 'Đã chuyển cấp': 'warn', 'Đóng': 'done' };
+    return `<span class="tag ${m[st] || 'na'}">${esc(st)}</span>`;
+  }
+  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Đang xử lý': 'var(--sky)', 'Trễ hạn': 'var(--coral)', 'Đã chuyển cấp': 'var(--butter)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
+
+  async function loadIssues(force) {
+    if (S.issues && !force) return S.issues;
+    S.issues = await api('issues');
+    S.boot.badge.myOpen = S.issues.filter((i) => same(i.assignee, S.user.name) && (i.status === 'Mở' || i.status === 'Đang xử lý')).length;
+    updateBadge();
+    return S.issues;
+  }
+  async function renderIssues() {
+    const v = $('#view');
+    if (!S.issues) v.innerHTML = `<div class="cards">${'<div class="skel" style="height:110px"></div>'.repeat(4)}</div>`;
+    addFab();
+    try { await loadIssues(); } catch (e) { v.innerHTML = `<div class="empty">${emptyArt('issue')}<b>Không tải được vấn đề</b>${esc(e.message)}</div>`; return; }
+    if (S.tab !== 'issues') return;
+    drawIssues();
+  }
+  function addFab() {
+    if ($('.fab')) return;
+    const b = document.createElement('button');
+    b.className = 'fab'; b.setAttribute('aria-label', 'Tạo vấn đề'); b.innerHTML = ic('plus');
+    b.onclick = () => { buzz(10); openIssueCreate(); };
+    document.body.appendChild(b);
+  }
+  function drawIssues() {
+    const v = $('#view');
+    const all = S.issues;
+    const me = S.user.name;
+    const mineAll = all.filter((i) => same(i.assignee, me));
+    const open = all.filter((i) => i.status === 'Mở' || i.status === 'Đang xử lý');
+    const late = all.filter((i) => i.overdue);
+    const myOpen = mineAll.filter((i) => i.status === 'Mở' || i.status === 'Đang xử lý');
+    const f = S.issueFilters;
+    let list = S.issueScope === 'mine' ? mineAll : all;
+    list = list.filter((i) => (!f.status.length || f.status.includes(issueStatus(i))) && (!f.chain.length || f.chain.includes(i.chain)) && (!f.ss.length || f.ss.includes(i.ss)) && (!f.sr.length || f.sr.includes(i.sr)));
+    const defs = [['status', 'Trạng thái'], ['chain', 'Chuỗi']].concat(isSR() ? [] : [['ss', 'Sales Sup'], ['sr', 'Sales Rep']]);
+    v.innerHTML = `
+      <div class="greet"><div><h2>Vấn đề tại cửa hàng</h2><p>Mới tạo hiện trên cùng</p></div></div>
+      <div class="kpis stagger">
+        <button class="kpi glass press" style="--i:0;--c:var(--iris)" data-k="mine"><div class="v num" data-to="${myOpen.length}">0</div><div class="l">Giao cho tôi</div></button>
+        <button class="kpi glass press" style="--i:1;--c:var(--sky)" data-k="open"><div class="v num" data-to="${open.length}">0</div><div class="l">Đang mở</div></button>
+        <button class="kpi glass press" style="--i:2;--c:var(--coral)" data-k="late"><div class="v num" data-to="${late.length}">0</div><div class="l">Trễ hạn</div></button>
+      </div>
+      <div class="seg glass"><button data-mode="mine">Giao cho tôi</button><button data-mode="all">Tất cả</button><span class="thumb"></span></div>
+      <div class="chips">${defs.map(([k, l]) => `<button class="chip ${f[k].length ? 'on' : ''}" data-f="${k}">${l}${f[k].length ? ` <span class="n">${f[k].length}</span>` : ''}</button>`).join('')}
+        ${Object.values(f).some((x) => x.length) ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
+      <div class="list-meta"><span><b>${list.length}</b> vấn đề</span>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
+      <div class="cards stagger">${list.length ? list.map(issueCard).join('') : `<div class="empty">${emptyArt('check')}<b>${S.issueScope === 'mine' ? 'Không có vấn đề nào giao cho bạn' : 'Chưa có vấn đề nào'}</b>Gặp vấn đề tại cửa hàng thì bấm nút + để báo.</div>`}</div>`;
+    const seg = $('.seg', v);
+    $$('button', seg).forEach((b) => b.classList.toggle('on', b.dataset.mode === S.issueScope));
+    const th = $('.thumb', seg), on = $('button.on', seg);
+    requestAnimationFrame(() => { th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft - 4}px)`; });
+    $$('button', seg).forEach((b) => (b.onclick = () => { buzz(5); S.issueScope = b.dataset.mode; drawIssues(); }));
+    $$('.kpi', v).forEach((b) => (b.onclick = () => {
+      const k = b.dataset.k;
+      S.issueFilters = { status: [], chain: [], ss: [], sr: [] };
+      if (k === 'mine') { S.issueScope = 'mine'; S.issueFilters.status = ['Mở', 'Đang xử lý', 'Trễ hạn']; }
+      if (k === 'open') { S.issueScope = 'all'; S.issueFilters.status = ['Mở', 'Đang xử lý', 'Trễ hạn']; }
+      if (k === 'late') { S.issueScope = 'all'; S.issueFilters.status = ['Trễ hạn']; }
+      drawIssues();
+    }));
+    $$('[data-f]', v).forEach((b) => (b.onclick = () => issueFilterPicker(b.dataset.f, defs.find((d) => d[0] === b.dataset.f)[1])));
+    const clr = $('[data-clear]', v);
+    if (clr) clr.onclick = () => { S.issueFilters = { status: [], chain: [], ss: [], sr: [] }; drawIssues(); };
+    $$('.issue', v).forEach((b) => (b.onclick = () => { buzz(6); openIssue(b.dataset.id); }));
+    const ex = $('#expIssues', v);
+    if (ex) ex.onclick = () => exportIssues(list);
+    animateIn(v);
+  }
+  function issueCard(is, i) {
+    const st = issueStatus(is);
+    const due = is.status === 'Mở' || is.status === 'Đang xử lý' ? relDue(is.deadline) : { text: is.status === 'Đóng' ? 'Đóng ' + fmtDT(is.closedAt) : '', cls: '' };
+    return `<button class="issue card" style="--i:${i};--sc:${statusColor(st)}" data-id="${esc(is.id)}">
+      <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
+      <div class="t">${esc(is.title)}</div>
+      <div class="s">${esc(is.store)} · ${esc(is.chain)}</div>
+      <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${esc(initials(is.assignee))}</i>${esc(is.assignee)}</span>
+        ${due.text ? `<span class="due ${due.cls}">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div></button>`;
+  }
+  function issueFilterPicker(key, label) {
+    const src = S.issueScope === 'mine' ? S.issues.filter((i) => same(i.assignee, S.user.name)) : S.issues;
+    const opts = key === 'status' ? ISSUE_ST : uniq(src.map((i) => i[key]));
+    const sel = new Set(S.issueFilters[key]);
+    const sh = openSheet({
+      title: label,
+      body: opts.length ? opts.map((o) => `<button class="pick ${sel.has(o) ? 'on' : ''}" data-v="${esc(o)}"><span class="box">${ic('check')}</span>${esc(o)}</button>`).join('') : '<div class="empty">Chưa có dữ liệu để lọc.</div>',
+      foot: `<button class="btn btn-ghost" id="fc">Bỏ chọn</button><button class="btn btn-primary" id="fa">Áp dụng</button>`
+    });
+    $$('.pick', sh.el).forEach((b) => (b.onclick = () => { buzz(5); const v = b.dataset.v; sel.has(v) ? sel.delete(v) : sel.add(v); b.classList.toggle('on'); }));
+    $('#fc', sh.el).onclick = () => { sel.clear(); $$('.pick', sh.el).forEach((b) => b.classList.remove('on')); };
+    $('#fa', sh.el).onclick = () => { S.issueFilters[key] = Array.from(sel); sh.close(); drawIssues(); };
+  }
+
+  async function getUsers() {
+    if (!S.users) S.users = await api('users');
+    return S.users;
+  }
+
+  async function openIssue(id) {
+    const sh = openSheet({ title: esc(id), body: '<div class="skel" style="height:120px;margin-bottom:10px"></div><div class="skel" style="height:200px"></div>', wide: true });
+    let is;
+    try { is = await api('issueGet', { id }); } catch (e) { sh.body.innerHTML = `<div class="empty"><b>Không tải được</b>${esc(e.message)}</div>`; return; }
+    const draw = () => {
+      const st = issueStatus(is);
+      const due = relDue(is.deadline);
+      sh.setTitle(esc(is.title), `${esc(is.id)} · ${esc(is.type)}`);
+      const lv = is.levels.map((L, i) => {
+        const cur = i === is.levels.length - 1;
+        const ls = cur && is.overdue ? 'Trễ hạn' : L.status;
+        return `<div class="step ${cur && (L.status === 'Mở' || L.status === 'Đang xử lý') ? 'cur' : ''}" style="--dc:${statusColor(ls)}"><span class="dot">${L.level}</span><div class="bd">
+          <b>${esc(L.assignee)}</b> ${statusTag(ls)}
+          <p>Hạn ${fmtDT(L.deadline)}${L.closedAt ? ' · đóng ' + fmtDT(L.closedAt) : ''}</p>
+          ${L.escReason ? `<p>Chuyển từ ${esc(L.escBy)}: “${esc(L.escReason)}”</p>` : ''}
+          ${L.note ? `<p>Ghi chú: ${esc(L.note)}</p>` : ''}
+          ${L.evidence && L.evidence.length ? `<div class="thumbs" style="margin-top:6px">${L.evidence.map((p, k) => `<button data-ev="${i}" data-k="${k}"><img src="${imgUrl(p, 200)}" alt="Bằng chứng"></button>`).join('')}</div>` : ''}
+        </div></div>`;
+      }).join('');
+      const actions = [];
+      if (is.can.update && is.status === 'Mở') actions.push(`<button class="btn btn-soft" data-act="start">${ic('play', 'icon-sm')} Bắt đầu xử lý</button>`);
+      if (is.can.escalate) actions.push(`<button class="btn btn-ghost" data-act="esc">${ic('up', 'icon-sm')} Chuyển cấp</button>`);
+      if (is.can.close) actions.push(`<button class="btn btn-mint" data-act="close">${ic('check', 'icon-sm')} Đóng vấn đề</button>`);
+      sh.body.innerHTML = `
+        <div class="card" style="padding:14px;margin-bottom:12px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${statusTag(st)}<span class="tag warn plain">Cấp ${is.level}</span>${due.text && (is.status === 'Mở' || is.status === 'Đang xử lý') ? `<span class="due ${due.cls}" style="margin-left:auto">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div>
+          <dl class="kv" style="padding:12px 0 0">
+            <dt>Cửa hàng</dt><dd><a href="#" data-store="${esc(is.code)}">${esc(is.store)}</a><br><small style="color:var(--muted)">${esc(is.chain)} · ${esc(is.code)}</small></dd>
+            ${is.sku || is.skuName ? `<dt>SKU</dt><dd>${esc(is.sku)} ${esc(is.skuName)}</dd>` : ''}
+            <dt>Chi tiết</dt><dd style="white-space:pre-wrap">${esc(is.detail) || '—'}</dd>
+            <dt>Người tạo</dt><dd>${esc(is.creator)} · ${fmtDT(is.created)}</dd>
+            <dt>Theo dõi</dt><dd>${is.followers.length ? is.followers.map(esc).join(', ') : '—'} ${is.can.follow ? `<button class="chip" data-act="follow" style="height:28px;margin-left:4px">${ic('plus', 'icon-sm')} Thêm</button>` : ''}</dd>
+          </dl>
+          ${is.photos && is.photos.length ? `<div class="thumbs" style="margin-top:12px">${is.photos.map((p, k) => `<button data-ph="${k}"><img src="${imgUrl(p, 200)}" alt="Ảnh vấn đề"></button>`).join('')}</div>` : ''}
+        </div>
+        ${actions.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${actions.join('')}</div>` : ''}
+        <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
+        <div class="card steps" style="padding:14px">${lv}</div>
+        <div class="section-t"><h4>Hoạt động</h4></div>
+        <div class="card" style="padding:4px 14px">${(is.logs || []).slice().reverse().map((l) => `<div class="log"><span class="who"><i style="--wc:${personColor(l.who)}">${esc(initials(l.who))}</i></span><div class="lb"><b>${esc(l.who)}</b> <small>${esc(l.action)} · ${fmtDT(l.at)}</small><p>${esc(l.content)}</p></div></div>`).join('') || '<div class="log">Chưa có hoạt động.</div>'}</div>`;
+      sh.foot && sh.foot.remove();
+      const foot = document.createElement('footer');
+      foot.className = 'sheet-foot';
+      foot.innerHTML = `<div class="comment-box" style="flex:1"><textarea class="input" id="cmt" placeholder="Viết bình luận…" rows="1"></textarea><button class="icon-btn" id="cmtSend" aria-label="Gửi" style="background:var(--iris);color:#fff;border:0">${ic('chat')}</button></div>`;
+      $('.sheet', sh.el).appendChild(foot);
+      sh.foot = foot;
+      $('#cmtSend', foot).onclick = async (e) => {
+        const t = $('#cmt', foot).value.trim();
+        if (!t) return;
+        const b = e.currentTarget; b.disabled = true;
+        try { await api('issueComment', { id: is.id, text: t }); is = await api('issueGet', { id: is.id }); draw(); toast('Đã gửi bình luận'); } catch (x) { toast(x.message, 'err'); b.disabled = false; }
+      };
+      const ph = is.photos || [];
+      $$('[data-ph]', sh.body).forEach((b) => (b.onclick = () => viewer(ph, Number(b.dataset.ph))));
+      $$('[data-ev]', sh.body).forEach((b) => (b.onclick = () => viewer(is.levels[b.dataset.ev].evidence, Number(b.dataset.k), [], 'Bằng chứng')));
+      const sl = $('[data-store]', sh.body);
+      if (sl) sl.onclick = (e) => { e.preventDefault(); if (storeByCode(is.code)) openStore(is.code); else toast('Cửa hàng không nằm trong phạm vi của bạn', 'info'); };
+      $$('[data-act]', sh.body).forEach((b) => (b.onclick = () => act(b.dataset.act, b)));
+    };
+    const refresh = async (msg, fx, el) => {
+      S.issues = null;
+      is = await api('issueGet', { id: is.id });
+      draw();
+      if (msg) toast(msg);
+      if (fx === 'burst') burst(el); else if (fx === 'party') celebrate();
+      loadIssues(true).then(() => { if (S.tab === 'issues') drawIssues(); }).catch(() => {});
+    };
+    const act = async (a, btn) => {
+      buzz(8);
+      if (a === 'start') {
+        busy(btn, true, 'Đang cập nhật…');
+        try { await api('issueUpdate', { id: is.id, status: 'Đang xử lý' }); await refresh('Đã chuyển sang đang xử lý', 'burst', btn); } catch (e) { busy(btn, false); toast(e.message, 'err'); }
+      }
+      if (a === 'esc') openEscalate(is, () => refresh('Đã chuyển cấp cho ' + is.nextAssignee));
+      if (a === 'close') openCloseIssue(is, () => refresh('Đã đóng vấn đề', 'party'));
+      if (a === 'follow') {
+        const users = (await getUsers()).filter((u) => !is.followers.includes(u.name) && !same(u.name, is.assignee));
+        pickUsers('Thêm người theo dõi', users, [], async (sel) => {
+          if (!sel.length) return;
+          try { await api('issueFollow', { id: is.id, add: sel }); await refresh('Đã thêm người theo dõi'); } catch (e) { toast(e.message, 'err'); }
+        });
+      }
+    };
+    draw();
+  }
+
+  function pickUsers(title, users, selected, cb) {
+    const sel = new Set(selected);
+    const sh = openSheet({
+      title,
+      body: `<div class="search">${ic('search')}<input class="input" id="uq" placeholder="Tìm tên"></div>
+        ${users.map((u) => `<button class="pick ${sel.has(u.username) ? 'on' : ''}" data-v="${esc(u.username)}" data-n="${esc(u.name)}"><span class="box">${ic('check')}</span>${esc(u.name)}<span class="sub">${esc(u.roleLabel)}</span></button>`).join('')}`,
+      foot: `<button class="btn btn-primary" id="uOk">Xong</button>`
+    });
+    $$('.pick', sh.el).forEach((b) => (b.onclick = () => { buzz(5); const v = b.dataset.v; sel.has(v) ? sel.delete(v) : sel.add(v); b.classList.toggle('on'); }));
+    $('#uq', sh.el).oninput = (e) => { const q = fold(e.target.value); $$('.pick', sh.el).forEach((b) => b.classList.toggle('hidden', !fold(b.dataset.n).includes(q))); };
+    $('#uOk', sh.el).onclick = () => { sh.close(); cb(Array.from(sel)); };
+  }
+
+  function photoPicker(container, max = 6) {
+    const files = [];
+    container.innerHTML = `<div class="drop">
+        <label>${ic('camera')}<span>Chụp ảnh</span><input type="file" accept="image/*" capture="environment"></label>
+        <label>${ic('image')}<span>Chọn từ máy</span><input type="file" accept="image/*" multiple></label></div>
+      <div class="previews"></div>`;
+    const pv = $('.previews', container);
+    const draw = () => {
+      pv.innerHTML = files.map((f, i) => `<div class="pv" data-i="${i}"><img src="${f.url}" alt=""><button class="x" type="button" data-rm="${i}">${ic('x', 'icon-sm')}</button><span class="sz">${fmtSize(f.file.size)}</span><div class="prog"><i></i></div></div>`).join('');
+      $$('[data-rm]', pv).forEach((b) => (b.onclick = () => { files.splice(Number(b.dataset.rm), 1); draw(); }));
+    };
+    $$('input', container).forEach((inp) => (inp.onchange = () => { Array.from(inp.files).forEach((f) => { if (files.length < max) files.push({ file: f, url: URL.createObjectURL(f) }); }); inp.value = ''; buzz(8); draw(); }));
+    return {
+      files,
+      async upload(tag) {
+        const ids = [];
+        $$('[data-rm]', pv).forEach((b) => b.remove());
+        for (let i = 0; i < files.length; i++) {
+          const bar = $(`.pv[data-i="${i}"] .prog i`, pv);
+          const r = await uploadImage(files[i].file, { purpose: 'issue', tag }, (p) => { bar.style.width = Math.round(p * 100) + '%'; });
+          bar.style.width = '100%';
+          $(`.pv[data-i="${i}"]`, pv).classList.add('ok');
+          ids.push(r.fileId);
+        }
+        return ids;
+      }
+    };
+  }
+
+  function chainFor(store, users) {
+    const pick = (name, role) => users.find((u) => u.role === role && same(u.name, name));
+    const out = [];
+    const sr = pick(store.sr, 'sr') || pick(store.mcp, 'sr'); if (sr) out.push(sr);
+    const ss = pick(store.ss, 'ss'); if (ss) out.push(ss);
+    const kam = pick(store.kam, 'kam') || users.find((u) => u.role === 'kam'); if (kam) out.push(kam);
+    const sd = users.find((u) => u.role === 'sd'); if (sd) out.push(sd);
+    return out;
+  }
+
+  async function openIssueCreate(code) {
+    const users = await getUsers().catch(() => []);
+    let store = code ? storeByCode(code) : null;
+    let followers = [];
+    const types = S.boot.issueTypes;
+    const sh = openSheet({
+      title: 'Báo vấn đề', sub: 'Giao cho người phụ trách, hạn mặc định 3 ngày',
+      wide: true,
+      body: `<form id="icf" novalidate>
+        <div class="field"><span>Cửa hàng</span><button type="button" class="input" id="pickStore" style="text-align:left;display:flex;align-items:center;gap:8px">${store ? esc(store.name) : '<span style="color:var(--muted)">Chọn cửa hàng</span>'}</button></div>
+        <div class="field"><span>Loại vấn đề</span><div class="radio-row" id="types">${types.map((t, i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
+        <label class="field"><span>Tên vấn đề</span><input class="input" name="title" placeholder="VD: Hết hàng Bigen Speedy 4"></label>
+        <label class="field"><span>Sản phẩm liên quan (không bắt buộc)</span><select class="input" name="sku" id="skuSel"><option value="">— Không chọn —</option></select></label>
+        <label class="field"><span>Chi tiết</span><textarea class="input" name="detail" placeholder="Mô tả tình trạng, số lượng, đã trao đổi với ai…"></textarea></label>
+        <div class="field"><span>Hình ảnh</span><div id="iphotos"></div></div>
+        <label class="field"><span>Người phụ trách</span><select class="input" name="assignee" id="asg"></select></label>
+        <div class="field"><span>Người được thông báo</span><button type="button" class="input" id="pickF" style="text-align:left">${'<span style="color:var(--muted)">Chọn người</span>'}</button></div>
+        <label class="field"><span>Thời hạn xử lý</span><input class="input" type="datetime-local" name="deadline" value="${localInput(plus3())}"></label>
+        <div class="form-error"></div></form>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="iSave">${ic('check', 'icon-sm')} Tạo vấn đề</button>`
+    });
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    const f = $('#icf', sh.el);
+    let type = types[0];
+    $$('#types .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); type = b.dataset.t; $$('#types .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); }));
+    const photos = photoPicker($('#iphotos', sh.el));
+    const fillStore = async () => {
+      $('#pickStore', sh.el).innerHTML = store ? `<span class="chain-av" style="--cc:${chainColor(store.chain)};width:26px;height:26px;border-radius:8px;font-size:10px">${esc(chainAbbr(store.chain))}</span>${esc(store.name)}` : '<span style="color:var(--muted)">Chọn cửa hàng</span>';
+      const asg = $('#asg', sh.el);
+      const chain = store ? chainFor(store, users) : [];
+      const me = users.find((u) => u.username === S.user.username);
+      const opts = chain.slice();
+      if (me && !opts.some((u) => u.username === me.username)) opts.push(me);
+      asg.innerHTML = opts.map((u, i) => `<option value="${esc(u.username)}" ${i === 0 ? 'selected' : ''}>${esc(u.name)} · ${esc(u.roleLabel)}</option>`).join('') || '<option value="">Chọn cửa hàng trước</option>';
+      const sel = $('#skuSel', sh.el);
+      sel.innerHTML = '<option value="">— Không chọn —</option>';
+      if (store) {
+        try {
+          const d = S.details[store.code] || await api('storeDetail', { code: store.code });
+          S.details[store.code] = d;
+          sel.innerHTML += (d.assortment || []).map((a) => `<option value="${esc(a.id)}">${esc(a.id)} · ${esc(a.name)}</option>`).join('');
+        } catch (e) {}
+      }
+    };
+    fillStore();
+    $('#pickStore', sh.el).onclick = () => pickStore((s) => { store = s; fillStore(); });
+    $('#pickF', sh.el).onclick = () => pickUsers('Người được thông báo', users.filter((u) => u.username !== S.user.username), followers, (sel) => {
+      followers = sel;
+      $('#pickF', sh.el).innerHTML = sel.length ? sel.map((un) => esc((users.find((u) => u.username === un) || {}).name || un)).join(', ') : '<span style="color:var(--muted)">Chọn người</span>';
+    });
+    $('#iSave', sh.el).onclick = async (e) => {
+      const btn = e.currentTarget, err = $('.form-error', sh.el);
+      err.textContent = '';
+      if (!store) { err.textContent = 'Chọn cửa hàng'; return; }
+      if (!f.title.value.trim()) { err.textContent = 'Nhập tên vấn đề'; f.title.focus(); return; }
+      busy(btn, true, photos.files.length ? 'Đang tải ảnh…' : 'Đang tạo…');
+      try {
+        const ids = await photos.upload('issue');
+        const skuOpt = f.sku.selectedOptions[0];
+        const r = await api('issueCreate', {
+          code: store.code, type, title: f.title.value.trim(), detail: f.detail.value.trim(),
+          sku: f.sku.value, skuName: f.sku.value ? skuOpt.textContent.split(' · ').slice(1).join(' · ') : '',
+          assignee: f.assignee.value, followers, photos: ids,
+          deadline: f.deadline.value ? new Date(f.deadline.value).toISOString() : ''
+        });
+        sh.close();
+        toast('Đã tạo ' + r.id);
+        burst(btn);
+        S.issues = null;
+        if (S.tab === 'issues') renderIssues(); else loadIssues(true).catch(() => {});
+      } catch (x) { busy(btn, false); err.textContent = x.message; }
+    };
+  }
+  function pickStore(cb) {
+    const list = S.boot.stores;
+    const sh = openSheet({
+      title: 'Chọn cửa hàng',
+      body: `<div class="search">${ic('search')}<input class="input" id="sq" placeholder="Tên hoặc mã cửa hàng"></div><div id="sl" class="cards"></div>`
+    });
+    const draw = (q) => {
+      const r = list.filter((s) => !q || fold(s.name + ' ' + s.code).includes(fold(q))).slice(0, 40);
+      $('#sl', sh.el).innerHTML = r.map((s, i) => storeCard(s, i, false)).join('') || '<div class="empty">Không tìm thấy.</div>';
+      $$('.store', sh.el).forEach((b) => (b.onclick = () => { sh.close(); cb(storeByCode(b.dataset.code)); }));
+    };
+    draw('');
+    const q = $('#sq', sh.el);
+    q.oninput = () => draw(q.value);
+    setTimeout(() => q.focus(), 300);
+  }
+  function openEscalate(is, done) {
+    const sh = openSheet({
+      title: 'Chuyển cấp', sub: `Cấp ${is.level + 1} sẽ giao cho <b>${esc(is.nextAssignee)}</b>`,
+      body: `<label class="field"><span>Lý do chuyển cấp</span><textarea class="input" id="er" placeholder="Đã làm gì, cần cấp trên hỗ trợ gì"></textarea></label>
+        <label class="field"><span>Thời hạn cho cấp mới</span><input class="input" type="datetime-local" id="ed" value="${localInput(plus3())}"></label><div class="form-error"></div>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="eOk">${ic('up', 'icon-sm')} Chuyển cấp</button>`
+    });
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    $('#eOk', sh.el).onclick = async (e) => {
+      const r = $('#er', sh.el).value.trim(), btn = e.currentTarget;
+      if (!r) { $('.form-error', sh.el).textContent = 'Nhập lý do chuyển cấp'; return; }
+      busy(btn, true, 'Đang chuyển…');
+      try { await api('issueEscalate', { id: is.id, reason: r, deadline: new Date($('#ed', sh.el).value).toISOString() }); sh.close(); done(); } catch (x) { busy(btn, false); $('.form-error', sh.el).textContent = x.message; }
+    };
+  }
+  function openCloseIssue(is, done) {
+    const sh = openSheet({
+      title: 'Đóng vấn đề', sub: 'Cần ít nhất 1 ảnh bằng chứng',
+      body: `<div class="field"><span>Ảnh bằng chứng</span><div id="evp"></div></div>
+        <label class="field"><span>Kết quả xử lý</span><textarea class="input" id="cn" placeholder="Đã xử lý thế nào"></textarea></label><div class="form-error"></div>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-mint" id="cOk">${ic('check', 'icon-sm')} Đóng vấn đề</button>`
+    });
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    const ph = photoPicker($('#evp', sh.el), 4);
+    $('#cOk', sh.el).onclick = async (e) => {
+      const btn = e.currentTarget, err = $('.form-error', sh.el);
+      if (!ph.files.length) { err.textContent = 'Thêm ít nhất 1 ảnh bằng chứng'; return; }
+      busy(btn, true, 'Đang tải ảnh…');
+      try {
+        const ids = await ph.upload('evidence');
+        await api('issueClose', { id: is.id, evidence: ids, note: $('#cn', sh.el).value.trim() });
+        sh.close();
+        done();
+      } catch (x) { busy(btn, false); err.textContent = x.message; }
+    };
+  }
+
+  /* ======================= progress ======================= */
+  function renderProgress(kind) {
+    const v = $('#view');
+    const isPog = kind === 'pog';
+    const stores = S.boot.stores;
+    const app = isPog ? stores.filter((s) => s.pog !== 'na') : stores;
+    const doneFn = isPog ? (s) => s.pog === 'done' : (s) => s.contact.status === 'done';
+    const na = stores.length - app.length;
+    const d = app.filter(doneFn).length, t = app.length, p = pct(d, t);
+    const R = 52, Cc = 2 * Math.PI * R;
+    const u = S.user;
+    const group = (list, key) => {
+      const m = {};
+      list.forEach((s) => { const k = s[key] || '(Chưa phân)'; (m[k] = m[k] || []).push(s); });
+      return Object.keys(m).map((k) => ({ name: k, list: m[k], done: m[k].filter(doneFn).length, total: m[k].length })).sort((a, b) => pct(b.done, b.total) - pct(a.done, a.total) || b.total - a.total);
+    };
+    let level1, level1Label, childKey;
+    if (u.role === 'sr') { level1 = group(app, 'chain'); level1Label = 'Theo chuỗi'; }
+    else if (u.role === 'ss') { level1 = group(app, 'sr'); level1Label = 'Theo Sales Rep'; }
+    else { level1 = group(app, 'ss'); level1Label = 'Theo Sales Sup'; childKey = 'sr'; }
+    const rowHTML = (g, i, kids) => {
+      const pp = pct(g.done, g.total);
+      const id = kind + ':' + g.name;
+      return `<div class="pipe-row ${pp === 100 ? 'full' : ''} ${S.expand[id] ? 'open' : ''}" style="--i:${i};--pc:${pp === 100 ? 'var(--mint)' : pp < 40 ? 'var(--coral)' : 'var(--iris)'}">
+        <div class="pipe-head"><span class="nm">${pp === 100 ? `<span class="trophy">${ic('trophy', 'icon-sm')}</span> ` : ''}${esc(g.name)}</span><span class="ct">${g.done}/${g.total}</span><span class="pc">${pp}%</span></div>
+        <div class="pipe ${pp === 0 ? 'zero' : ''}"><i data-w="${pp}%"></i></div>
+        ${kids ? `<button class="expander" data-exp="${esc(id)}">${ic('chev', 'icon-sm')} ${S.expand[id] ? 'Thu gọn' : 'Xem theo Sales Rep'}</button>${S.expand[id] ? `<div class="kids">${group(g.list, childKey).map((k, j) => rowHTML(k, j, false)).join('')}</div>` : ''}` : ''}
+      </div>`;
+    };
+    v.innerHTML = `
+      <div class="greet"><div><h2>${isPog ? 'Tiến độ POG' : 'Tiến độ thông tin liên hệ'}</h2><p>${isPog ? 'Không tính ' + na + ' cửa hàng không áp dụng POG' : 'Cửa hàng đã có người liên hệ trên tổng cửa hàng'}</p></div>
+        ${u.can.export ? `<button class="btn btn-ghost btn-sm" id="expP">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
+      <div class="progress-wrap">
+        <div>
+          <div class="ring-card glass">
+            <div class="ring"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="${R}" fill="none" stroke-width="12"/>
+              <defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="${isPog ? '#8F73FF' : '#3FD7AE'}"/><stop offset="1" stop-color="${isPog ? '#B44CFF' : '#2F9BFF'}"/></linearGradient></defs>
+              <circle class="val" cx="60" cy="60" r="${R}" fill="none" stroke="url(#rg)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${Cc}" style="stroke-dashoffset:${Cc}" data-off="${Cc * (1 - p / 100)}"/></svg>
+              <div class="c"><div><b data-to="${p}" data-suffix="%">0%</b><small>${d}/${t}</small></div></div></div>
+            <div class="ring-side"><h3>${p === 100 ? 'Hoàn thành!' : 'Còn ' + (t - d) + ' cửa hàng'}</h3><p>${p === 100 ? 'Toàn bộ cửa hàng đã cập nhật.' : isPog ? 'chưa có ảnh POG chuẩn' : 'chưa có người liên hệ'}</p>
+              <div class="mini"><div><b class="num">${t}</b>Tổng</div><div><b class="num" style="color:var(--mint)">${d}</b>Đã xong</div><div><b class="num" style="color:var(--coral)">${t - d}</b>Còn lại</div></div></div>
+          </div>
+          ${p < 100 && t ? `<button class="btn btn-soft btn-block" id="goTodo" style="margin-bottom:14px">${ic('store', 'icon-sm')} Xem ${t - d} cửa hàng chưa cập nhật</button>` : ''}
+        </div>
+        <div>
+          <div class="section-t" style="margin-top:0"><h4>${level1Label}</h4><span>${level1.length} nhóm</span></div>
+          <div class="card stagger">${level1.map((g, i) => rowHTML(g, i, !!childKey)).join('') || '<div class="empty">Chưa có dữ liệu.</div>'}</div>
+        </div>
+      </div>`;
+    animateIn(v);
+    $$('[data-exp]', v).forEach((b) => (b.onclick = () => { S.expand[b.dataset.exp] = !S.expand[b.dataset.exp]; buzz(5); renderProgress(kind); }));
+    const go = $('#goTodo', v);
+    if (go) go.onclick = () => openTodoList(kind, app.filter((s) => !doneFn(s)));
+    const ex = $('#expP', v);
+    if (ex) ex.onclick = () => exportProgress(kind, level1, app, doneFn, childKey);
+    const key = kind + ':' + u.username;
+    if (p === 100 && t && !S.celebrated[key]) { S.celebrated[key] = 1; setTimeout(celebrate, 700); }
+  }
+  function openTodoList(kind, list) {
+    const sh = openSheet({ title: kind === 'pog' ? 'Cửa hàng chưa có POG' : 'Cửa hàng chưa có liên hệ', sub: list.length + ' cửa hàng', body: `<div class="cards stagger">${withDist(list).map((s, i) => storeCard(s, i, !!S.geo)).join('')}</div>` });
+    $$('.store', sh.el).forEach((b) => (b.onclick = () => openStore(b.dataset.code, kind === 'pog' ? 'pog' : 'contact')));
+  }
+
+  /* ======================= export ======================= */
+  async function xlsx() {
+    if (window.XLSX) return window.XLSX;
+    await new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+      s.onload = res; s.onerror = () => rej(new Error('Không tải được thư viện Excel'));
+      document.head.appendChild(s);
+    });
+    return window.XLSX;
+  }
+  async function saveXlsx(sheets, name) {
+    try {
+      const X = await xlsx();
+      const wb = X.utils.book_new();
+      sheets.forEach(([title, rows]) => {
+        const ws = X.utils.json_to_sheet(rows);
+        const keys = rows[0] ? Object.keys(rows[0]) : [];
+        ws['!cols'] = keys.map((k) => ({ wch: Math.min(48, Math.max(k.length, ...rows.slice(0, 200).map((r) => String(r[k] == null ? '' : r[k]).length)) + 2) }));
+        X.utils.book_append_sheet(wb, ws, title.slice(0, 31));
+      });
+      const d = new Date();
+      X.writeFile(wb, `${name}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.xlsx`);
+      toast('Đã xuất file Excel');
+    } catch (e) { toast(e.message, 'err'); }
+  }
+  const POG_TXT = { done: 'Đã cập nhật POG', todo: 'Chưa cập nhật POG', na: 'Không áp dụng POG' };
+  function storeRow(s) {
+    return {
+      'Mã điểm bán': s.code, 'Tên điểm bán': s.name, 'Chuỗi': s.chain, 'Phân hạng': s.tier, 'Quận/Huyện': s.district, 'Tỉnh/Thành': s.province,
+      'SS': s.ss, 'SR': s.sr, 'KAM': s.kam, 'Người liên hệ': s.contact.name, 'SĐT liên hệ': s.contact.phone, 'Chức vụ': s.contact.title,
+      'Trạng thái liên hệ': s.contact.status === 'done' ? 'Đã cập nhật' : 'Chưa có', 'Cập nhật liên hệ lúc': s.contact.at, 'Người cập nhật': s.contact.by,
+      'Trạng thái POG': POG_TXT[s.pog] || ''
+    };
+  }
+  function exportStores(list) { saveXlsx([['Cửa hàng', list.map(storeRow)]], 'SOS_CuaHang'); }
+  function exportIssues(list) {
+    const rows = [];
+    list.forEach((is) => is.levels.forEach((L) => rows.push({
+      'Mã issue': is.id, 'Cấp': L.level, 'Thời gian tạo': fmtDT(L.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
+      'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
+      'Chi tiết': is.detail, 'Người phụ trách': L.assignee, 'Thời hạn': fmtDT(L.deadline), 'Trạng thái': L === is.levels[is.levels.length - 1] && is.overdue ? 'Trễ hạn' : L.status,
+      'Thời gian đóng': fmtDT(L.closedAt), 'Người tạo': is.creator, 'Người chuyển cấp': L.escBy, 'Lý do chuyển cấp': L.escReason, 'Người được thông báo': is.followers.join(', ')
+    })));
+    saveXlsx([['Vấn đề', rows]], 'SOS_VanDe');
+  }
+  function exportProgress(kind, level1, app, doneFn, childKey) {
+    const name = kind === 'pog' ? 'POG' : 'Liên hệ';
+    const sum = [];
+    const add = (g, lvl, parent) => sum.push({ 'Cấp': lvl, 'Nhóm': g.name, 'Thuộc': parent || '', 'Tổng': g.total, 'Đã xong': g.done, 'Còn lại': g.total - g.done, '% hoàn thành': pct(g.done, g.total) });
+    const total = { name: 'Tổng', total: app.length, done: app.filter(doneFn).length };
+    add(total, 'Tổng');
+    level1.forEach((g) => {
+      add(g, 'Nhóm 1');
+      if (childKey) {
+        const m = {};
+        g.list.forEach((s) => { const k = s[childKey] || '(Chưa phân)'; (m[k] = m[k] || []).push(s); });
+        Object.keys(m).forEach((k) => add({ name: k, total: m[k].length, done: m[k].filter(doneFn).length }, 'Nhóm 2', g.name));
+      }
+    });
+    saveXlsx([['Tổng hợp ' + name, sum], ['Chi tiết', app.map(storeRow)]], 'SOS_TienDo_' + (kind === 'pog' ? 'POG' : 'LienHe'));
+  }
+
+  /* ======================= admin ======================= */
+  async function openAdmin() {
+    const sh = openSheet({ title: 'Quản lý tài khoản', sub: 'Đặt lại mật khẩu khi nhân viên quên', body: '<div class="skel" style="height:300px"></div>', wide: true });
+    try {
+      const list = await api('adminUsers');
+      sh.body.innerHTML = `<div class="card">${list.map((u) => `<div class="urow"><span class="avatar" style="width:34px;height:34px;font-size:12px;background:${personColor(u.name)}">${esc(initials(u.name))}</span>
+        <div class="grow"><b>${esc(u.name)}</b><small>${esc(u.username)} · ${esc(u.roleLabel)}${u.lastLogin ? ' · vào lần cuối ' + esc(u.lastLogin) : ' · chưa đăng nhập'}</small></div>
+        ${!u.active ? '<span class="tag na">Đã khoá</span>' : u.mustChange ? '<span class="tag warn">Chờ đổi MK</span>' : ''}
+        <button class="btn btn-ghost btn-sm" data-reset="${esc(u.username)}">Đặt lại</button></div>`).join('')}</div>`;
+      $$('[data-reset]', sh.body).forEach((b) => (b.onclick = async () => {
+        if (!confirm('Đặt lại mật khẩu cho ' + b.dataset.reset + '? Người này sẽ bị đăng xuất.')) return;
+        busy(b, true, '…');
+        try {
+          const r = await api('adminResetPassword', { username: b.dataset.reset });
+          busy(b, false);
+          openSheet({ title: 'Mật khẩu tạm', sub: 'Gửi cho ' + esc(r.username) + '. Lần đăng nhập đầu sẽ phải đổi.', body: `<div class="temp-pw">${esc(r.tempPassword)}</div><p style="color:var(--muted);font-size:13px;text-align:center">Mật khẩu này chỉ hiện một lần.</p>` });
+        } catch (e) { busy(b, false); toast(e.message, 'err'); }
+      }));
+    } catch (e) { sh.body.innerHTML = `<div class="empty"><b>Không tải được</b>${esc(e.message)}</div>`; }
+  }
+
+  /* ======================= init ======================= */
+  function offlineBanner() {
+    let b = $('.offline');
+    if (navigator.onLine) { b && b.remove(); return; }
+    if (!b) { b = document.createElement('div'); b.className = 'offline'; b.textContent = 'Đang mất mạng — dữ liệu hiển thị là bản đã lưu trên máy'; document.body.appendChild(b); }
+  }
+  addEventListener('online', offlineBanner);
+  addEventListener('offline', offlineBanner);
+  offlineBanner();
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  async function init() {
+    if (MOCK && !window.SOSMock) {
+      await new Promise((res) => { const s = document.createElement('script'); s.src = 'mock.js'; s.onload = res; document.head.appendChild(s); });
+    }
+    if (S.token && S.user && !S.user.mustChange) start();
+    else if (S.token && S.user && S.user.mustChange) { renderLogin(); openChangePassword(true); }
+    else renderLogin();
+  }
+  window.SOS = { S, api };
+  init();
+})();
