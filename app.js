@@ -568,7 +568,7 @@
     const ctP = pct(st.ct, st.total), pgP = pct(st.pg, st.pogTotal);
     const modes = sr ? [['today', 'Tuyến hôm nay'], ['filter', 'Lọc cửa hàng']] : [['near', 'Gần tôi'], ['filter', 'Lọc cửa hàng']];
     v.innerHTML = `
-      <div class="greet"><div><h2>Chào ${esc(firstName(u.name))}</h2><p>${WD[t.weekday]}, ${fmtDT(t.date, false)} · tuần ${t.week} của tháng</p></div></div>
+      <div class="greet"><div><h2>Chào ${esc(firstName(u.name))}</h2><p>${WD[t.weekday]}, ${fmtDT(t.date, false)}</p></div></div>
       <div class="kpis stagger">
         <button class="kpi glass press" style="--i:0;--c:${k1.c}" data-go="${sr ? 'today' : 'filter'}"><div class="v num" data-to="${k1.v}">0</div><div class="l">${k1.l}</div></button>
         <button class="kpi glass press" style="--i:1;--c:var(--mint)" data-go="contact"><div class="v num"><span data-to="${ctP}">0</span><small>%</small></div><div class="l">Liên hệ ${st.ct}/${st.total}</div><div class="bar"><i data-w="${ctP}%"></i></div></button>
