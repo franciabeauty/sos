@@ -7,6 +7,11 @@
   const MOCK = QS.has('mock') || !CFG.API_URL;
   const SINGLE_MAX = 12 * 1024 * 1024;   // ảnh <= 12MB gửi 1 lần, lớn hơn thì chia khúc
   const LS = { token: 'sos_token', user: 'sos_user', boot: 'sos_boot' };
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+    del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  };
 
   /* ======================= utils ======================= */
   const $ = (s, el = document) => el.querySelector(s);
@@ -56,7 +61,7 @@
   }
   const fmtKm = (km) => (km < 1 ? Math.round(km * 1000) + ' m' : km.toFixed(km < 10 ? 1 : 0) + ' km');
 
-  const CHAIN_COLORS = ['#6D4AFF', '#22B38E', '#FF6B4A', '#2F9BFF', '#EE4E9B', '#F0A500', '#8E44D8', '#14A3B8', '#E8590C', '#3B5BDB', '#C2255C', '#2B8A3E'];
+  const CHAIN_COLORS = ['#037EF3', '#0CB9C1', '#F48924', '#F85A40', '#7552CC', '#00C16E', '#E0A800', '#52565E', '#0263C0', '#08959C', '#D9701A', '#5B3DAF'];
   const chainColorMap = {};
   function chainColor(c) {
     if (!chainColorMap[c]) {
@@ -114,8 +119,8 @@
 
   /* ======================= state ======================= */
   const S = {
-    token: localStorage.getItem(LS.token) || '',
-    user: JSON.parse(localStorage.getItem(LS.user) || 'null'),
+    token: store.get(LS.token) || '',
+    user: JSON.parse(store.get(LS.user) || 'null'),
     boot: null,
     tab: 'stores',
     storeMode: null,
@@ -210,7 +215,7 @@
     if (kind === 'err') buzz([20, 40, 20]); else buzz(8);
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, kind === 'err' ? 4200 : 2600);
   }
-  const COLORS = ['#6D4AFF', '#22C29A', '#FF6B4A', '#F5B524', '#2F9BFF', '#EE4E9B'];
+  const COLORS = ['#037EF3', '#0CB9C1', '#F48924', '#F85A40', '#7552CC', '#00C16E', '#FFC845'];
   function burst(el) {
     if (!window.confetti) return;
     let x = 0.5, y = 0.6;
@@ -330,11 +335,11 @@
   /* ======================= session ======================= */
   function saveSession(token, user) {
     S.token = token; S.user = user;
-    localStorage.setItem(LS.token, token);
-    localStorage.setItem(LS.user, JSON.stringify(user));
+    store.set(LS.token, token);
+    store.set(LS.user, JSON.stringify(user));
   }
   function logout(expired) {
-    localStorage.removeItem(LS.token); localStorage.removeItem(LS.user); localStorage.removeItem(LS.boot);
+    store.del(LS.token); store.del(LS.user); store.del(LS.boot);
     S.token = ''; S.user = null; S.boot = null; S.issues = null; S.users = null; S.details = {};
     sheetStack.slice().forEach((s) => s.close());
     renderLogin(expired ? 'Phiên đăng nhập đã hết hạn, đăng nhập lại nhé.' : '');
@@ -409,7 +414,7 @@
 
   /* ======================= boot ======================= */
   async function start() {
-    const cached = localStorage.getItem(LS.boot);
+    const cached = store.get(LS.boot);
     if (cached && !S.boot) {
       try { S.boot = JSON.parse(cached); renderShell(); } catch (e) {}
     }
@@ -424,8 +429,8 @@
     if (hard) await api('refresh');
     const b = await api('bootstrap');
     S.boot = b; S.user = b.user;
-    localStorage.setItem(LS.user, JSON.stringify(b.user));
-    try { localStorage.setItem(LS.boot, JSON.stringify(b)); } catch (e) {}
+    store.set(LS.user, JSON.stringify(b.user));
+    try { store.set(LS.boot, JSON.stringify(b)); } catch (e) {}
     if (!S.storeMode) S.storeMode = b.user.role === 'sr' ? 'today' : 'near';
     renderShell();
   }
@@ -726,7 +731,7 @@
   function replaceStore(ns) {
     const i = S.boot.stores.findIndex((s) => s.code === ns.code);
     if (i >= 0) S.boot.stores[i] = Object.assign({}, S.boot.stores[i], ns);
-    try { localStorage.setItem(LS.boot, JSON.stringify(S.boot)); } catch (e) {}
+    try { store.set(LS.boot, JSON.stringify(S.boot)); } catch (e) {}
   }
 
   async function openStore(code, tab = 'contact') {
@@ -995,7 +1000,7 @@
     const m = { 'Mở': 'iris', 'Đang xử lý': 'info', 'Trễ hạn': 'todo', 'Đã chuyển cấp': 'warn', 'Đóng': 'done' };
     return `<span class="tag ${m[st] || 'na'}">${esc(st)}</span>`;
   }
-  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Đang xử lý': 'var(--sky)', 'Trễ hạn': 'var(--coral)', 'Đã chuyển cấp': 'var(--butter)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
+  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Đang xử lý': 'var(--sky)', 'Trễ hạn': 'var(--coral)', 'Đã chuyển cấp': 'var(--orange)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
 
   async function loadIssues(force) {
     if (S.issues && !force) return S.issues;
@@ -1380,7 +1385,7 @@
     const rowHTML = (g, i, kids) => {
       const pp = pct(g.done, g.total);
       const id = kind + ':' + g.name;
-      return `<div class="pipe-row ${pp === 100 ? 'full' : ''} ${S.expand[id] ? 'open' : ''}" style="--i:${i};--pc:${pp === 100 ? 'var(--mint)' : pp < 40 ? 'var(--coral)' : 'var(--iris)'}">
+      return `<div class="pipe-row ${pp === 100 ? 'full' : ''} ${S.expand[id] ? 'open' : ''}" style="--i:${i};--pc:${pp === 100 ? 'var(--mint)' : pp < 40 ? 'var(--coral)' : pp < 70 ? 'var(--orange)' : 'var(--iris)'}">
         <div class="pipe-head"><span class="nm">${pp === 100 ? `<span class="trophy">${ic('trophy', 'icon-sm')}</span> ` : ''}${esc(g.name)}</span><span class="ct">${g.done}/${g.total}</span><span class="pc">${pp}%</span></div>
         <div class="pipe ${pp === 0 ? 'zero' : ''}"><i data-w="${pp}%"></i></div>
         ${kids ? `<button class="expander" data-exp="${esc(id)}">${ic('chev', 'icon-sm')} ${S.expand[id] ? 'Thu gọn' : 'Xem theo Sales Rep'}</button>${S.expand[id] ? `<div class="kids">${group(g.list, childKey).map((k, j) => rowHTML(k, j, false)).join('')}</div>` : ''}` : ''}
@@ -1393,7 +1398,7 @@
         <div>
           <div class="ring-card glass">
             <div class="ring"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="${R}" fill="none" stroke-width="12"/>
-              <defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="${isPog ? '#8F73FF' : '#3FD7AE'}"/><stop offset="1" stop-color="${isPog ? '#B44CFF' : '#2F9BFF'}"/></linearGradient></defs>
+              <defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="${isPog ? '#037EF3' : '#00C16E'}"/><stop offset="1" stop-color="${isPog ? '#7552CC' : '#0CB9C1'}"/></linearGradient></defs>
               <circle class="val" cx="60" cy="60" r="${R}" fill="none" stroke="url(#rg)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${Cc}" style="stroke-dashoffset:${Cc}" data-off="${Cc * (1 - p / 100)}"/></svg>
               <div class="c"><div><b data-to="${p}" data-suffix="%">0%</b><small>${d}/${t}</small></div></div></div>
             <div class="ring-side"><h3>${p === 100 ? 'Hoàn thành!' : 'Còn ' + (t - d) + ' cửa hàng'}</h3><p>${p === 100 ? 'Toàn bộ cửa hàng đã cập nhật.' : isPog ? 'chưa có ảnh POG chuẩn' : 'chưa có người liên hệ'}</p>

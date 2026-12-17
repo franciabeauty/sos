@@ -83,13 +83,13 @@
   const issueVisible = (is) => GROUP[me.role] === 'full' || GROUP[me.role] === 'viewall' || (me.role === 'ss' && is.ss === me.name) || is.creator === me.name || is.levels.some((L) => L.assignee === me.name) || is.followers.includes(me.name);
   const ok = (data) => ({ ok: true, data });
   const no = (error) => ({ ok: false, error });
-  const COLS = ['#C8BDFF', '#A9EAD6', '#FFD0BE', '#BFE0FF', '#FFC6E3', '#FFE7A6'];
+  const COLS = ['#9FCDFA', '#9DE3E6', '#FBC99A', '#FCB5A8', '#C4B4EC', '#9FE6C5'];
 
   window.SOSMock = {
     img(id) {
       const n = id.split('').reduce((a, c) => a + c.charCodeAt(0), 0);
       const a = COLS[n % COLS.length], b = COLS[(n + 2) % COLS.length];
-      const shelves = [0, 1, 2, 3].map((k) => `<rect x="30" y="${40 + k * 62}" width="340" height="8" rx="3" fill="#7a6fb0" opacity=".55"/>` + [0, 1, 2, 3, 4, 5, 6].map((j) => `<rect x="${40 + j * 46}" y="${8 + k * 62}" width="36" height="32" rx="4" fill="${COLS[(n + j + k) % COLS.length]}" stroke="#fff" stroke-width="2"/>`).join('')).join('');
+      const shelves = [0, 1, 2, 3].map((k) => `<rect x="30" y="${40 + k * 62}" width="340" height="8" rx="3" fill="#52565E" opacity=".55"/>` + [0, 1, 2, 3, 4, 5, 6].map((j) => `<rect x="${40 + j * 46}" y="${8 + k * 62}" width="36" height="32" rx="4" fill="${COLS[(n + j + k) % COLS.length]}" stroke="#fff" stroke-width="2"/>`).join('')).join('');
       return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="400" height="300" fill="url(#g)"/>${shelves}</svg>`);
     },
     async handle(b) {
