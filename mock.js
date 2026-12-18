@@ -52,7 +52,7 @@
     ISSUES.push(Object.assign({ id, created, type, title, code, store: s.name, chain: s.chain, ss: s.ss, sr: s.sr, creator: s.sr, sku: '', skuName: '', detail: 'Kệ trống 2 tầng, CHT báo chưa nhận hàng từ DC.', photos: ['mock-f1'], followers: [people.ss], logs: [] }, extra || {}, { levels }));
   };
   mkIssue('SOS2612-0003', STORES[1].code, 'Hụt hàng', 'Hết Bigen Speedy 4 trên kệ', [{ level: 1, assignee: STORES[1].sr, deadline: day(-1).toISOString(), status: 'Mở', created: day(-4).toISOString() }]);
-  mkIssue('SOS2612-0002', STORES[3].code, 'Sai giá/CTKM', 'Giá Cleo Avocado chưa giảm theo CTKM', [{ level: 1, assignee: STORES[3].sr, deadline: day(-2).toISOString(), status: 'Đã chuyển cấp', created: day(-5).toISOString() }, { level: 2, assignee: STORES[3].ss, deadline: day(2).toISOString(), status: 'Đang xử lý', created: day(-1).toISOString(), escBy: STORES[3].sr, escReason: 'CHT cần công văn từ chuỗi' }]);
+  mkIssue('SOS2612-0002', STORES[3].code, 'Sai giá/CTKM', 'Giá Cleo Avocado chưa giảm theo CTKM', [{ level: 1, assignee: STORES[3].sr, deadline: day(-2).toISOString(), status: 'Mở', created: day(-5).toISOString() }, { level: 2, assignee: STORES[3].sr, escTo: STORES[3].ss, deadline: day(2).toISOString(), status: 'Mở', created: day(-1).toISOString(), escBy: STORES[3].sr, escReason: 'CHT cần công văn từ chuỗi' }]);
   mkIssue('SOS2612-0001', STORES[5].code, 'Hàng date', 'Lô Bigen 77 cận date 2 tháng', [{ level: 1, assignee: STORES[5].sr, deadline: day(-6).toISOString(), status: 'Đóng', created: day(-9).toISOString(), closedAt: day(-7).toISOString(), evidence: ['mock-g1'], note: 'Đã đổi lô mới' }]);
   ISSUES.forEach((is) => { is.logs = [{ at: is.created, level: 1, who: is.creator, action: 'Tạo', content: is.title }]; });
   let seq = 4;
@@ -63,27 +63,32 @@
   const pub = (u) => ({ username: u.username, name: u.name, role: u.role, roleLabel: LABEL[u.role], group: GROUP[u.role], mustChange: false, can: { editAllStores: GROUP[u.role] === 'full', editOwnStores: ['full', 'ss', 'sr'].includes(GROUP[u.role]), export: u.role !== 'sr', admin: u.role === 'admin', editAllIssues: GROUP[u.role] === 'full' } });
   const canEdit = (s) => GROUP[me.role] === 'full' || ((me.role === 'ss' || me.role === 'sr') && visible(s));
   const chainOf = (s) => [USERS.find((u) => u.role === 'sr' && u.name === s.sr), USERS.find((u) => u.role === 'ss' && u.name === s.ss), USERS.find((u) => u.role === 'kam'), USERS.find((u) => u.role === 'sd')].filter(Boolean);
-  const nextOf = (is) => {
+  const holderOf = (is) => { const c = is.levels[is.levels.length - 1]; return c.level > 1 && c.escTo ? c.escTo : c.assignee; };
+  const optsOf = (is) => {
+    const h = USERS.find((u) => u.name === holderOf(is));
+    if (!h) return [];
     const s = STORES.find((x) => x.code === is.code);
-    const ch = chainOf(s);
-    const cur = is.levels[is.levels.length - 1];
-    const i = ch.findIndex((u) => u.name === cur.assignee);
-    return ch[i + 1] || null;
+    if (h.role === 'sr') return USERS.filter((u) => u.role === 'ss' && u.name === s.ss);
+    if (h.role === 'ss') return USERS.filter((u) => u.role === 'kam').concat([{ username: 'kam2', name: 'Trương Bảo Ngọc', role: 'kam' }]);
+    if (h.role === 'kam') return USERS.filter((u) => u.role === 'sd');
+    return [];
   };
   const out = (is) => {
     const cur = is.levels[is.levels.length - 1];
-    const open = cur.status === 'Mở' || cur.status === 'Đang xử lý';
-    const mine = same(cur.assignee, me.name);
-    const nx = nextOf(is);
+    const open = cur.status !== 'Đóng';
+    const overdue = open && new Date(cur.deadline) < new Date();
+    const holder = holderOf(is);
+    const meHolder = same(holder, me.name);
+    const opts = open ? optsOf(is) : [];
     return Object.assign({}, is, {
-      level: cur.level, assignee: cur.assignee, deadline: cur.deadline, status: cur.status, closedAt: cur.closedAt || '',
-      overdue: open && new Date(cur.deadline) < new Date(),
-      levels: is.levels.map((L) => Object.assign({ evidence: [], escBy: '', escReason: '', note: '', closedAt: '' }, L)),
-      can: { update: open && (mine || GROUP[me.role] === 'full'), escalate: open && (mine || GROUP[me.role] === 'full') && !!nx, close: open && mine, follow: true, comment: true },
-      nextAssignee: open && nx ? nx.name : ''
+      level: cur.level, assignee: cur.assignee, holder, deadline: cur.deadline, status: open ? (overdue ? 'Trễ hạn' : 'Mở') : 'Đóng', closedAt: cur.closedAt || '',
+      overdue,
+      levels: is.levels.map((L) => Object.assign({ evidence: [], escBy: '', escReason: '', escTo: '', note: '', closedAt: '' }, L)),
+      can: { escalate: open && meHolder && opts.length > 0, close: open && (same(cur.assignee, me.name) || is.levels.some((L) => same(L.escTo, me.name))), follow: true, comment: true },
+      escalateOptions: meHolder ? opts.map((u) => ({ username: u.username, name: u.name, roleLabel: LABEL[u.role] })) : []
     });
   };
-  const issueVisible = (is) => GROUP[me.role] === 'full' || GROUP[me.role] === 'viewall' || (me.role === 'ss' && is.ss === me.name) || is.creator === me.name || is.levels.some((L) => L.assignee === me.name) || is.followers.includes(me.name);
+  const issueVisible = (is) => GROUP[me.role] === 'full' || GROUP[me.role] === 'viewall' || (me.role === 'ss' && is.ss === me.name) || is.creator === me.name || is.levels.some((L) => L.assignee === me.name || L.escTo === me.name) || is.followers.includes(me.name);
   const ok = (data) => ({ ok: true, data });
   const no = (error) => ({ ok: false, error });
   const COLS = ['#9FCDFA', '#9DE3E6', '#FBC99A', '#FCB5A8', '#C4B4EC', '#9FE6C5'];
@@ -109,7 +114,7 @@
       if (a === 'refresh') return ok({});
       if (a === 'bootstrap') {
         const vis = STORES.filter(visible).map((s) => Object.assign({}, JSON.parse(JSON.stringify(s)), { canEdit: canEdit(s) }));
-        const mine = ISSUES.filter(issueVisible).map(out).filter((i) => same(i.assignee, me.name) && (i.status === 'Mở' || i.status === 'Đang xử lý'));
+        const mine = ISSUES.filter(issueVisible).map(out).filter((i) => (same(i.assignee, me.name) || same(i.holder, me.name)) && i.status !== 'Đóng');
         return ok({ user: pub(me), today: { weekday: dow, week, date: iso(now) }, stores: vis, issueTypes: ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Khác'], contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Nhân viên', 'Khác'], badge: { myOpen: mine.length, myOverdue: mine.filter((i) => i.overdue).length } });
       }
       if (a === 'storeDetail') {
@@ -143,7 +148,7 @@
       }
       if (a === 'issues') return ok(ISSUES.filter(issueVisible).map(out).sort((x, y) => new Date(y.created) - new Date(x.created)));
       if (a === 'issueGet') { const is = ISSUES.find((x) => x.id === b.id); return is ? ok(out(is)) : no('Không tìm thấy'); }
-      if (a === 'users') return ok(USERS.filter((u) => !(me.role === 'sr' && u.role === 'sr' && u.username !== me.username)).map((u) => ({ username: u.username, name: u.name, role: u.role, roleLabel: LABEL[u.role] })));
+      if (a === 'users') return ok(USERS.filter((u) => u.role !== 'admin' && !(me.role === 'sr' && u.role === 'sr' && u.username !== me.username)).map((u) => ({ username: u.username, name: u.name, role: u.role, roleLabel: LABEL[u.role] })));
       if (a === 'issueCreate') {
         const s = STORES.find((x) => x.code === b.code);
         const asg = USERS.find((u) => u.username === b.assignee) || chainOf(s)[0];
@@ -156,16 +161,17 @@
       if (!is) return no('Không tìm thấy vấn đề');
       const cur = is.levels[is.levels.length - 1];
       const log = (action, content) => is.logs.push({ at: new Date().toISOString(), level: cur.level, who: me.name, action, content });
-      if (a === 'issueUpdate') { if (b.status) cur.status = b.status; log('Cập nhật', 'Trạng thái → ' + b.status); return ok(out(is)); }
+      if (a === 'issueUpdate') { log('Cập nhật', ''); return ok(out(is)); }
       if (a === 'issueComment') { log('Bình luận', b.text); return ok(out(is)); }
       if (a === 'issueEscalate') {
-        const nx = nextOf(is);
-        cur.status = 'Đã chuyển cấp';
-        is.levels.push({ level: cur.level + 1, assignee: nx.name, deadline: b.deadline, status: 'Mở', created: new Date().toISOString(), escBy: me.name, escReason: b.reason });
-        log('Chuyển cấp', 'Cấp ' + (cur.level + 1) + ' → ' + nx.name + '. Lý do: ' + b.reason);
+        const opts = optsOf(is);
+        const to = opts.find((u) => u.username === b.to) || (opts.length === 1 ? opts[0] : null);
+        if (!to) return no('Chọn người nhận chuyển cấp');
+        is.levels.push({ level: cur.level + 1, assignee: is.levels[0].assignee, escTo: to.name, deadline: b.deadline, status: 'Mở', created: new Date().toISOString(), escBy: me.name, escReason: b.reason });
+        log('Chuyển cấp', 'Cấp ' + (cur.level + 1) + ' → ' + to.name + '. Lý do: ' + b.reason);
         return ok(out(is));
       }
-      if (a === 'issueClose') { cur.status = 'Đóng'; cur.closedAt = new Date().toISOString(); cur.evidence = b.evidence; cur.note = b.note; log('Đóng', b.note || 'Đã xử lý'); return ok(out(is)); }
+      if (a === 'issueClose') { is.levels.forEach((L) => { L.status = 'Đóng'; }); cur.closedAt = new Date().toISOString(); cur.evidence = b.evidence; cur.note = b.note; log('Đóng', b.note || 'Đã xử lý'); return ok(out(is)); }
       if (a === 'issueFollow') { (b.add || []).forEach((un) => { const n = USERS.find((u) => u.username === un).name; if (!is.followers.includes(n)) is.followers.push(n); }); log('Thêm người theo dõi', ''); return ok(out(is)); }
       if (a === 'adminUsers') return ok(USERS.map((u) => ({ username: u.username, name: u.name, role: u.role, roleLabel: LABEL[u.role], active: true, mustChange: u.role === 'fin', lastLogin: u.role === 'fin' ? '' : '17/12/2026 08:1' + u.name.length % 10 })));
       if (a === 'adminResetPassword') return ok({ username: b.username, tempPassword: 'k7mq2vxa' });

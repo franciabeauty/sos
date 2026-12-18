@@ -1053,18 +1053,21 @@
   }
 
   /* ======================= issues ======================= */
-  const ISSUE_ST = ['Mở', 'Đang xử lý', 'Trễ hạn', 'Đã chuyển cấp', 'Đóng'];
-  function issueStatus(is) { return is.overdue ? 'Trễ hạn' : is.status; }
+  const ISSUE_ST = ['Mở', 'Trễ hạn', 'Đóng'];
+  function issueStatus(is) { return is.status === 'Đóng' ? 'Đóng' : is.overdue ? 'Trễ hạn' : 'Mở'; }
+  const isOpenIssue = (is) => is.status !== 'Đóng';
+  const issueHolder = (is) => is.holder || is.assignee;
+  const isMine = (is) => same(is.assignee, S.user.name) || same(issueHolder(is), S.user.name);
   function statusTag(st) {
     const m = { 'Mở': 'iris', 'Đang xử lý': 'info', 'Trễ hạn': 'todo', 'Đã chuyển cấp': 'warn', 'Đóng': 'done' };
     return `<span class="tag ${m[st] || 'na'}">${esc(st)}</span>`;
   }
-  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Đang xử lý': 'var(--sky)', 'Trễ hạn': 'var(--coral)', 'Đã chuyển cấp': 'var(--orange)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
+  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Trễ hạn': 'var(--coral)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
 
   async function loadIssues(force) {
     if (S.issues && !force) return S.issues;
     S.issues = await api('issues');
-    S.boot.badge.myOpen = S.issues.filter((i) => same(i.assignee, S.user.name) && (i.status === 'Mở' || i.status === 'Đang xử lý')).length;
+    S.boot.badge.myOpen = S.issues.filter((i) => isMine(i) && isOpenIssue(i)).length;
     updateBadge();
     return S.issues;
   }
@@ -1087,10 +1090,10 @@
     const v = $('#view');
     const all = S.issues;
     const me = S.user.name;
-    const mineAll = all.filter((i) => same(i.assignee, me));
-    const open = all.filter((i) => i.status === 'Mở' || i.status === 'Đang xử lý');
+    const mineAll = all.filter(isMine);
+    const open = all.filter(isOpenIssue);
     const late = all.filter((i) => i.overdue);
-    const myOpen = mineAll.filter((i) => i.status === 'Mở' || i.status === 'Đang xử lý');
+    const myOpen = mineAll.filter(isOpenIssue);
     const f = S.issueFilters;
     let list = S.issueScope === 'mine' ? mineAll : all;
     list = list.filter((i) => (!f.status.length || f.status.includes(issueStatus(i))) && (!f.chain.length || f.chain.includes(i.chain)) && (!f.ss.length || f.ss.includes(i.ss)) && (!f.sr.length || f.sr.includes(i.sr)));
@@ -1115,8 +1118,8 @@
     $$('.kpi', v).forEach((b) => (b.onclick = () => {
       const k = b.dataset.k;
       S.issueFilters = { status: [], chain: [], ss: [], sr: [] };
-      if (k === 'mine') { S.issueScope = 'mine'; S.issueFilters.status = ['Mở', 'Đang xử lý', 'Trễ hạn']; }
-      if (k === 'open') { S.issueScope = 'all'; S.issueFilters.status = ['Mở', 'Đang xử lý', 'Trễ hạn']; }
+      if (k === 'mine') { S.issueScope = 'mine'; S.issueFilters.status = ['Mở', 'Trễ hạn']; }
+      if (k === 'open') { S.issueScope = 'all'; S.issueFilters.status = ['Mở', 'Trễ hạn']; }
       if (k === 'late') { S.issueScope = 'all'; S.issueFilters.status = ['Trễ hạn']; }
       drawIssues();
     }));
@@ -1130,16 +1133,16 @@
   }
   function issueCard(is, i) {
     const st = issueStatus(is);
-    const due = is.status === 'Mở' || is.status === 'Đang xử lý' ? relDue(is.deadline) : { text: is.status === 'Đóng' ? 'Đóng ' + fmtDT(is.closedAt) : '', cls: '' };
+    const due = isOpenIssue(is) ? relDue(is.deadline) : { text: is.status === 'Đóng' ? 'Đóng ' + fmtDT(is.closedAt) : '', cls: '' };
     return `<button class="issue card" style="--i:${i};--sc:${statusColor(st)}" data-id="${esc(is.id)}">
       <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
       <div class="t">${esc(is.title)}</div>
       <div class="s">${esc(is.store)} · ${esc(is.chain)}</div>
-      <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${esc(initials(is.assignee))}</i>${esc(is.assignee)}</span>
+      <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${esc(initials(is.assignee))}</i>${esc(is.assignee)}</span>${is.level > 1 ? `<span class="who" title="Đang giữ ở cấp ${is.level}">${ic('up', 'icon-sm')}<i style="--wc:${personColor(issueHolder(is))}">${esc(initials(issueHolder(is)))}</i>${esc(firstName(issueHolder(is)))}</span>` : ''}
         ${due.text ? `<span class="due ${due.cls}">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div></button>`;
   }
   function issueFilterPicker(key, label) {
-    const src = S.issueScope === 'mine' ? S.issues.filter((i) => same(i.assignee, S.user.name)) : S.issues;
+    const src = S.issueScope === 'mine' ? S.issues.filter(isMine) : S.issues;
     const opts = key === 'status' ? ISSUE_ST : uniq(src.map((i) => i[key]));
     const sel = new Set(S.issueFilters[key]);
     const sh = openSheet({
@@ -1167,26 +1170,28 @@
       sh.setTitle(esc(is.title), `${esc(is.id)} · ${esc(is.type)}`);
       const lv = is.levels.map((L, i) => {
         const cur = i === is.levels.length - 1;
-        const ls = cur && is.overdue ? 'Trễ hạn' : L.status;
-        return `<div class="step ${cur && (L.status === 'Mở' || L.status === 'Đang xử lý') ? 'cur' : ''}" style="--dc:${statusColor(ls)}"><span class="dot">${L.level}</span><div class="bd">
-          <b>${esc(L.assignee)}</b> ${statusTag(ls)}
-          <p>Hạn ${fmtDT(L.deadline)}${L.closedAt ? ' · đóng ' + fmtDT(L.closedAt) : ''}</p>
+        const ls = is.status === 'Đóng' ? 'Đóng' : cur ? (is.overdue ? 'Trễ hạn' : 'Mở') : 'Đã chuyển cấp';
+        const who = L.level > 1 && L.escTo ? L.escTo : L.assignee;
+        return `<div class="step ${cur && isOpenIssue(is) ? 'cur' : ''}" style="--dc:${ls === 'Đã chuyển cấp' ? 'var(--orange)' : statusColor(ls)}"><span class="dot">${L.level}</span><div class="bd">
+          <b>${esc(who)}</b> ${ls === 'Đã chuyển cấp' ? '<span class="tag warn">Đã chuyển cấp</span>' : statusTag(ls)}
+          <p>${L.level === 1 ? 'Người phụ trách' : 'Được chuyển cấp đến'} · hạn ${fmtDT(L.deadline)}${L.closedAt ? ' · đóng ' + fmtDT(L.closedAt) : ''}</p>
           ${L.escReason ? `<p>Chuyển từ ${esc(L.escBy)}: “${esc(L.escReason)}”</p>` : ''}
           ${L.note ? `<p>Ghi chú: ${esc(L.note)}</p>` : ''}
           ${L.evidence && L.evidence.length ? `<div class="thumbs" style="margin-top:6px">${L.evidence.map((p, k) => `<button data-ev="${i}" data-k="${k}"><img src="${imgUrl(p, 200)}" alt="Bằng chứng"></button>`).join('')}</div>` : ''}
         </div></div>`;
       }).join('');
       const actions = [];
-      if (is.can.update && is.status === 'Mở') actions.push(`<button class="btn btn-soft" data-act="start">${ic('play', 'icon-sm')} Bắt đầu xử lý</button>`);
       if (is.can.escalate) actions.push(`<button class="btn btn-ghost" data-act="esc">${ic('up', 'icon-sm')} Chuyển cấp</button>`);
       if (is.can.close) actions.push(`<button class="btn btn-mint" data-act="close">${ic('check', 'icon-sm')} Đóng vấn đề</button>`);
       sh.body.innerHTML = `
         <div class="card" style="padding:14px;margin-bottom:12px">
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${statusTag(st)}<span class="tag warn plain">Cấp ${is.level}</span>${due.text && (is.status === 'Mở' || is.status === 'Đang xử lý') ? `<span class="due ${due.cls}" style="margin-left:auto">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${statusTag(st)}<span class="tag warn plain">Cấp ${is.level}</span>${due.text && isOpenIssue(is) ? `<span class="due ${due.cls}" style="margin-left:auto">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div>
           <dl class="kv" style="padding:12px 0 0">
             <dt>Cửa hàng</dt><dd><a href="#" data-store="${esc(is.code)}">${esc(is.store)}</a><br><small style="color:var(--muted)">${esc(is.chain)} · ${esc(is.code)}</small></dd>
             ${is.sku || is.skuName ? `<dt>SKU</dt><dd>${esc(is.sku)} ${esc(is.skuName)}</dd>` : ''}
             <dt>Chi tiết</dt><dd style="white-space:pre-wrap">${esc(is.detail) || '—'}</dd>
+            <dt>Người phụ trách</dt><dd>${esc(is.assignee)}</dd>
+            ${is.level > 1 ? `<dt>Đang ở cấp ${is.level}</dt><dd>${esc(issueHolder(is))}</dd>` : ''}
             <dt>Người tạo</dt><dd>${esc(is.creator)} · ${fmtDT(is.created)}</dd>
             <dt>Theo dõi</dt><dd>${is.followers.length ? is.followers.map(esc).join(', ') : '—'} ${is.can.follow ? `<button class="chip" data-act="follow" style="height:28px;margin-left:4px">${ic('plus', 'icon-sm')} Thêm</button>` : ''}</dd>
           </dl>
@@ -1226,14 +1231,10 @@
     };
     const act = async (a, btn) => {
       buzz(8);
-      if (a === 'start') {
-        busy(btn, true, 'Đang cập nhật…');
-        try { await api('issueUpdate', { id: is.id, status: 'Đang xử lý' }); await refresh('Đã chuyển sang đang xử lý', 'burst', btn); } catch (e) { busy(btn, false); toast(e.message, 'err'); }
-      }
-      if (a === 'esc') openEscalate(is, () => refresh('Đã chuyển cấp cho ' + is.nextAssignee));
+      if (a === 'esc') openEscalate(is, (name) => refresh('Đã chuyển cấp cho ' + name));
       if (a === 'close') openCloseIssue(is, () => refresh('Đã đóng vấn đề', 'party'));
       if (a === 'follow') {
-        const users = (await getUsers()).filter((u) => !is.followers.includes(u.name) && !same(u.name, is.assignee));
+        const users = (await getUsers()).filter((u) => !is.followers.includes(u.name) && !same(u.name, is.assignee) && !same(u.name, issueHolder(is)));
         pickUsers('Thêm người theo dõi', users, [], async (sel) => {
           if (!sel.length) return;
           try { await api('issueFollow', { id: is.id, add: sel }); await refresh('Đã thêm người theo dõi'); } catch (e) { toast(e.message, 'err'); }
@@ -1385,18 +1386,27 @@
     setTimeout(() => q.focus(), 300);
   }
   function openEscalate(is, done) {
+    const opts = is.escalateOptions || [];
+    let to = opts.length === 1 ? opts[0].username : '';
     const sh = openSheet({
-      title: 'Chuyển cấp', sub: `Cấp ${is.level + 1} sẽ giao cho <b>${esc(is.nextAssignee)}</b>`,
-      body: `<label class="field"><span>Lý do chuyển cấp</span><textarea class="input" id="er" placeholder="Đã làm gì, cần cấp trên hỗ trợ gì"></textarea></label>
+      title: 'Chuyển cấp', sub: `Lên cấp ${is.level + 1}. Người phụ trách vẫn là ${esc(is.assignee)}`,
+      body: `<div class="field"><span>Chuyển cấp đến</span><div class="radio-row" id="eto">${opts.map((u) => `<button type="button" class="chip ${u.username === to ? 'on' : ''}" data-u="${esc(u.username)}">${esc(u.name)} · ${esc(u.roleLabel)}</button>`).join('')}</div></div>
+        <label class="field"><span>Lý do chuyển cấp</span><textarea class="input" id="er" placeholder="Đã làm gì, cần cấp trên hỗ trợ gì"></textarea></label>
         <label class="field"><span>Thời hạn cho cấp mới</span><input class="input" type="datetime-local" id="ed" value="${localInput(plus3())}"></label><div class="form-error"></div>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="eOk">${ic('up', 'icon-sm')} Chuyển cấp</button>`
     });
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    $$('#eto .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); to = b.dataset.u; $$('#eto .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); }));
     $('#eOk', sh.el).onclick = async (e) => {
-      const r = $('#er', sh.el).value.trim(), btn = e.currentTarget;
-      if (!r) { $('.form-error', sh.el).textContent = 'Nhập lý do chuyển cấp'; return; }
+      const r = $('#er', sh.el).value.trim(), btn = e.currentTarget, err = $('.form-error', sh.el);
+      if (!to) { err.textContent = 'Chọn người nhận chuyển cấp'; return; }
+      if (!r) { err.textContent = 'Nhập lý do chuyển cấp'; return; }
       busy(btn, true, 'Đang chuyển…');
-      try { await api('issueEscalate', { id: is.id, reason: r, deadline: new Date($('#ed', sh.el).value).toISOString() }); sh.close(); done(); } catch (x) { busy(btn, false); $('.form-error', sh.el).textContent = x.message; }
+      try {
+        await api('issueEscalate', { id: is.id, to, reason: r, deadline: new Date($('#ed', sh.el).value).toISOString() });
+        sh.close();
+        done((opts.find((u) => u.username === to) || {}).name || '');
+      } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
   }
   function openCloseIssue(is, done) {
@@ -1526,7 +1536,7 @@
     list.forEach((is) => is.levels.forEach((L) => rows.push({
       'Mã issue': is.id, 'Cấp': L.level, 'Thời gian tạo': fmtDT(L.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
       'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
-      'Chi tiết': is.detail, 'Người phụ trách': L.assignee, 'Thời hạn': fmtDT(L.deadline), 'Trạng thái': L === is.levels[is.levels.length - 1] && is.overdue ? 'Trễ hạn' : L.status,
+      'Chi tiết': is.detail, 'Người phụ trách': L.assignee, 'Chuyển cấp đến': L.escTo || '', 'Thời hạn': fmtDT(L.deadline), 'Trạng thái': is.status === 'Đóng' ? 'Đóng' : L === is.levels[is.levels.length - 1] ? (is.overdue ? 'Trễ hạn' : 'Mở') : 'Đã chuyển cấp',
       'Thời gian đóng': fmtDT(L.closedAt), 'Người tạo': is.creator, 'Người chuyển cấp': L.escBy, 'Lý do chuyển cấp': L.escReason, 'Người được thông báo': is.followers.join(', ')
     })));
     saveXlsx([['Vấn đề', rows]], 'SOS_VanDe');

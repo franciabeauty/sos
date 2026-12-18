@@ -26,7 +26,8 @@ var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', fin: 'viewall', au
 var ROLE_LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
 var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
 
-var ST = { OPEN: 'Mở', DOING: 'Đang xử lý', ESC: 'Đã chuyển cấp', CLOSED: 'Đóng' };
+// Trạng thái chỉ còn: Mở, Trễ hạn (tự tính theo hạn của cấp hiện tại), Đóng
+var ST = { OPEN: 'Mở', LATE: 'Trễ hạn', CLOSED: 'Đóng' };
 var ISSUE_TYPES = ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Khác'];
 var POG_DONE = 'Đã cập nhật POG', POG_TODO = 'Chưa cập nhật POG', POG_NA = 'Không áp dụng POG';
 var CONTACT_DONE = 'Đã cập nhật', CONTACT_NONE = 'Chưa có', CONTACT_REFUSED = 'Không xin được';
@@ -57,7 +58,7 @@ var IC = {
   followers: 'Người được thông báo', photos: 'Hình ảnh', deadline: 'Thời hạn xử lý', escalated: 'Đã chuyển cấp?',
   status: 'Trạng thái', closedAt: 'Thời gian đóng', evidence: 'Bằng chứng', level: 'Cấp', chain: 'Chuỗi',
   ss: 'SS', sr: 'SR', creator: 'Người tạo', escBy: 'Người chuyển cấp', escReason: 'Lý do chuyển cấp',
-  note: 'Ghi chú xử lý', updatedAt: 'Cập nhật lúc'
+  note: 'Ghi chú xử lý', updatedAt: 'Cập nhật lúc', escTo: 'Chuyển cấp đến'
 };
 
 /* ============================== ROUTER ============================== */
@@ -468,7 +469,7 @@ function apiAdminResetPassword_(ctx, req) {
 function apiUsers_(ctx) {
   var me = ctx.user;
   return usersCached_().filter(function (u) {
-    if (!u.active || u.group === 'none') return false;
+    if (!u.active || u.group === 'none' || u.role === 'admin') return false;
     if (me.role === 'sr' && u.role === 'sr' && u.username !== me.username) return false; // SR không chọn SR khác
     return true;
   }).map(function (u) {
@@ -574,7 +575,7 @@ function apiBootstrap_(ctx) {
     return o;
   });
   var issues = loadIssues_().filter(function (is) { return issueVisible_(u, is); });
-  var mine = issues.filter(function (is) { return isOpen_(is.current) && eqName_(is.current.assignee, u.name); });
+  var mine = issues.filter(function (is) { return isOpen_(is.current) && (eqName_(is.current.assignee, u.name) || eqName_(holderName_(is), u.name)); });
   return {
     user: publicUser_(u),
     today: todayInfo_(),
@@ -951,9 +952,10 @@ function rowToLevel_(r, H, rowNo) {
     code: str_(g('code')), store: str_(g('store')), sku: str_(g('sku')), skuName: str_(g('skuName')), detail: str_(g('detail')),
     assignee: str_(g('assignee')), followers: str_(g('followers')).split(/\s*[,\n]\s*/).filter(function (x) { return x; }),
     photos: idsFromCell_(g('photos')), deadline: parseDate_(g('deadline')), escalated: str_(g('escalated')),
-    status: str_(g('status')) || ST.OPEN, closedAt: parseDate_(g('closedAt')), evidence: idsFromCell_(g('evidence')),
+    status: str_(g('status')) === ST.CLOSED ? ST.CLOSED : ST.OPEN, closedAt: parseDate_(g('closedAt')), evidence: idsFromCell_(g('evidence')),
     level: Number(g('level')) || 1, chain: str_(g('chain')), ss: str_(g('ss')), sr: str_(g('sr')), creator: str_(g('creator')),
-    escBy: str_(g('escBy')), escReason: str_(g('escReason')), note: str_(g('note')), updatedAt: parseDate_(g('updatedAt'))
+    escBy: str_(g('escBy')), escReason: str_(g('escReason')), note: str_(g('note')), updatedAt: parseDate_(g('updatedAt')),
+    escTo: str_(g('escTo'))
   };
 }
 function levelToRow_(L, H, width) {
@@ -966,11 +968,21 @@ function levelToRow_(L, H, width) {
   put('deadline', L.deadline); put('escalated', L.escalated); put('status', L.status); put('closedAt', L.closedAt);
   put('evidence', (L.evidence || []).map(fileLink_).join('\n')); put('level', L.level); put('chain', L.chain);
   put('ss', L.ss); put('sr', L.sr); put('creator', L.creator); put('escBy', L.escBy); put('escReason', L.escReason);
-  put('note', L.note); put('updatedAt', L.updatedAt);
+  put('note', L.note); put('updatedAt', L.updatedAt); put('escTo', L.escTo);
   return r;
 }
 function isOpen_(L) {
-  return L && (L.status === ST.OPEN || L.status === ST.DOING);
+  return !!L && L.status !== ST.CLOSED;
+}
+// Người đang giữ vấn đề ở cấp hiện tại: cấp 1 là người phụ trách, cấp >1 là người được chuyển cấp đến
+function holderName_(is) {
+  var cur = is.current;
+  return cur.level > 1 && cur.escTo ? cur.escTo : cur.assignee;
+}
+function canClose_(u, is) {
+  if (!isOpen_(is.current)) return false;
+  if (eqName_(is.current.assignee, u.name)) return true;
+  return is.levels.some(function (L) { return L.escTo && eqName_(L.escTo, u.name); });
 }
 function groupIssues_(levels) {
   var by = {}, order = [];
@@ -1026,7 +1038,18 @@ function saveIssueLevels_(t, levels) {
   var last = t.sh.getLastRow();
   if (last >= 2) t.sh.getRange(2, 1, last - 1, t.width).clearContent();
   if (!sorted.length) return;
-  var rows = sorted.map(function (L) { return levelToRow_(L, t.H, t.width); });
+  var latest = {};
+  sorted.forEach(function (L) { if (!latest[L.id] || L.level > latest[L.id].level) latest[L.id] = L; });
+  var now = Date.now();
+  var rows = sorted.map(function (L) {
+    var out = L;
+    if (L.status !== ST.CLOSED && latest[L.id] === L && L.deadline && L.deadline.getTime() < now) {
+      out = JSON.parse(JSON.stringify(L));
+      ['created', 'deadline', 'closedAt', 'updatedAt'].forEach(function (k) { out[k] = L[k]; });
+      out.status = ST.LATE;
+    }
+    return levelToRow_(out, t.H, t.width);
+  });
   t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
 }
 function issueLog_(id, level, who, action, content) {
@@ -1035,7 +1058,7 @@ function issueLog_(id, level, who, action, content) {
 function involved_(u, is) {
   if (eqName_(is.creator, u.name)) return true;
   return is.levels.some(function (L) {
-    return eqName_(L.assignee, u.name) || L.followers.some(function (f) { return eqName_(f, u.name); });
+    return eqName_(L.assignee, u.name) || eqName_(L.escTo, u.name) || L.followers.some(function (f) { return eqName_(f, u.name); });
   });
 }
 function issueVisible_(u, is) {
@@ -1045,10 +1068,13 @@ function issueVisible_(u, is) {
 }
 function issueOut_(u, is) {
   var cur = is.current;
-  var mineAssignee = eqName_(cur.assignee, u.name);
+  var open = isOpen_(cur);
+  var holder = holderName_(is);
+  var meHolder = eqName_(holder, u.name);
+  var opts = open ? escalateOptions_(is) : [];
   var lv = function (L) {
     return {
-      level: L.level, assignee: L.assignee, deadline: iso_(L.deadline), status: L.status, created: iso_(L.created),
+      level: L.level, assignee: L.assignee, escTo: L.escTo, deadline: iso_(L.deadline), status: L.status, created: iso_(L.created),
       closedAt: iso_(L.closedAt), escBy: L.escBy, escReason: L.escReason, note: L.note, evidence: L.evidence
     };
   };
@@ -1056,16 +1082,16 @@ function issueOut_(u, is) {
     id: is.id, created: iso_(is.created), type: is.type, title: is.title, code: is.code, store: is.store, chain: is.chain,
     ss: is.ss, sr: is.sr, creator: is.creator, sku: is.levels[0].sku, skuName: is.levels[0].skuName,
     detail: is.levels[0].detail, photos: is.levels[0].photos, followers: cur.followers,
-    level: cur.level, assignee: cur.assignee, deadline: iso_(cur.deadline), status: cur.status,
+    level: cur.level, assignee: cur.assignee, holder: holder, deadline: iso_(cur.deadline),
+    status: open ? (is.overdue ? ST.LATE : ST.OPEN) : ST.CLOSED,
     overdue: !!is.overdue, closedAt: iso_(cur.closedAt), updatedAt: iso_(cur.updatedAt), levels: is.levels.map(lv),
     can: {
-      update: isOpen_(cur) && (mineAssignee || u.group === 'full'),
-      escalate: isOpen_(cur) && (mineAssignee || u.group === 'full') && !!nextAssignee_(is),
-      close: isOpen_(cur) && mineAssignee,
-      follow: mineAssignee || eqName_(is.creator, u.name) || u.group === 'full',
+      escalate: open && meHolder && opts.length > 0,
+      close: canClose_(u, is),
+      follow: eqName_(cur.assignee, u.name) || meHolder || eqName_(is.creator, u.name) || u.group === 'full',
       comment: true
     },
-    nextAssignee: isOpen_(cur) ? ((nextAssignee_(is) || {}).name || '') : ''
+    escalateOptions: meHolder ? opts.map(function (x) { return { username: x.username, name: x.name, roleLabel: ROLE_LABEL[x.role] || x.role }; }) : []
   };
 }
 
@@ -1120,20 +1146,26 @@ function storeLite_(is) {
   var s = findStore_(is.code);
   return s || { code: is.code, name: is.store, chain: is.chain, ss: is.ss, sr: is.sr, mcp: '', kam: '' };
 }
-function nextAssignee_(is) {
-  var chain = chainUsers_(storeLite_(is));
-  var curUser = userByName_(usersCached_(), is.current.assignee);
-  var rank = curUser && CHAIN_RANK[curUser.role] !== undefined ? CHAIN_RANK[curUser.role] : 0;
-  for (var i = 0; i < chain.length; i++) {
-    if (CHAIN_RANK[chain[i].role] > rank && !eqName_(chain[i].name, is.current.assignee)) return chain[i];
+// Tuyến chuyển cấp: SR/PG -> SS của cửa hàng; SS -> chọn 1 trong các KAM; KAM -> Sales Director
+function escalateOptions_(is) {
+  var users = usersCached_();
+  var holder = userByName_(users, holderName_(is));
+  if (!holder) return [];
+  var active = function (role) { return users.filter(function (x) { return x.active && x.role === role; }); };
+  if (holder.role === 'sr') {
+    var st = storeLite_(is);
+    var ss = userByName_(users, st.ss || is.ss, 'ss');
+    return ss ? [ss] : active('ss');
   }
-  return null;
+  if (holder.role === 'ss') return active('kam');
+  if (holder.role === 'kam') return active('sd');
+  return [];
 }
 function namesFromUsernames_(arr, me) {
   var users = usersCached_(), out = [];
   (arr || []).forEach(function (un) {
     var x = findUser_(users, un);
-    if (!x) return;
+    if (!x || x.role === 'admin') return;
     if (me.role === 'sr' && x.role === 'sr' && x.username !== me.username) throw uerr_('Sales Rep không được thêm Sales Rep khác vào thông báo');
     if (out.indexOf(x.name) < 0) out.push(x.name);
   });
@@ -1162,6 +1194,7 @@ function apiIssueCreate_(ctx, req) {
   var users = usersCached_();
   var assignee = req.assignee ? findUser_(users, req.assignee) : null;
   if (!assignee) assignee = chainUsers_(s)[0] || u;
+  if (assignee.role === 'admin') throw uerr_('Không giao vấn đề cho Admin');
   var followers = namesFromUsernames_(req.followers, u);
   return withLock_(function () {
     var data = loadIssueLevels_();
@@ -1171,7 +1204,7 @@ function apiIssueCreate_(ctx, req) {
       skuName: str_(req.skuName), detail: str_(req.detail), assignee: assignee.name, followers: followers,
       photos: (req.photos || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); }), deadline: deadlineFrom_(req.deadline),
       escalated: '', status: ST.OPEN, closedAt: '', evidence: [], level: 1, chain: s.chain, ss: s.ss, sr: s.sr,
-      creator: u.name, escBy: '', escReason: '', note: '', updatedAt: now
+      creator: u.name, escBy: '', escReason: '', note: '', updatedAt: now, escTo: ''
     };
     data.levels.push(L);
     saveIssueLevels_(data.t, data.levels);
@@ -1198,14 +1231,9 @@ function mutateIssue_(ctx, id, fn) {
 function apiIssueUpdate_(ctx, req) {
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     var cur = is.current;
-    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng hoặc đã chuyển cấp');
-    if (!eqName_(cur.assignee, u.name) && u.group !== 'full') throw uerr_('Chỉ người phụ trách mới cập nhật được');
+    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng');
+    if (!eqName_(holderName_(is), u.name) && !eqName_(cur.assignee, u.name) && u.group !== 'full') throw uerr_('Bạn không cập nhật được vấn đề này');
     var changes = [];
-    if (req.status && req.status !== cur.status) {
-      if ([ST.OPEN, ST.DOING].indexOf(req.status) < 0) throw uerr_('Trạng thái không hợp lệ');
-      changes.push('Trạng thái: ' + cur.status + ' → ' + req.status);
-      cur.status = req.status;
-    }
     if (req.deadline) {
       var d = parseDate_(req.deadline);
       if (d) { changes.push('Thời hạn → ' + fmt_(d)); cur.deadline = d; }
@@ -1233,21 +1261,22 @@ function apiIssueEscalate_(ctx, req) {
   if (!reason) throw uerr_('Nhập lý do chuyển cấp');
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     var cur = is.current;
-    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng hoặc đã chuyển cấp');
-    if (!eqName_(cur.assignee, u.name) && u.group !== 'full') throw uerr_('Chỉ người phụ trách mới chuyển cấp được');
-    var next = nextAssignee_(is);
-    if (!next) throw uerr_('Đã ở cấp cao nhất, không chuyển tiếp được');
+    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng');
+    if (!eqName_(holderName_(is), u.name)) throw uerr_('Chỉ người đang giữ vấn đề ở cấp hiện tại mới chuyển cấp được');
+    var opts = escalateOptions_(is);
+    if (!opts.length) throw uerr_('Đã ở cấp cao nhất, không chuyển tiếp được');
+    var to = req.to ? opts.filter(function (x) { return norm_(x.username) === norm_(req.to); })[0] : (opts.length === 1 ? opts[0] : null);
+    if (!to) throw uerr_(req.to ? 'Người nhận chuyển cấp không hợp lệ' : 'Chọn người nhận chuyển cấp');
     var now = new Date();
     cur.escalated = 'Có';
-    cur.status = ST.ESC;
     cur.updatedAt = now;
     var first = is.levels[0];
     var L = JSON.parse(JSON.stringify(cur));
     L.created = now; L.deadline = deadlineFrom_(req.deadline); L.closedAt = ''; L.updatedAt = now;
-    L.level = cur.level + 1; L.assignee = next.name; L.status = ST.OPEN; L.escalated = '';
+    L.level = cur.level + 1; L.assignee = first.assignee; L.escTo = to.name; L.status = ST.OPEN; L.escalated = '';
     L.escBy = u.name; L.escReason = reason; L.note = ''; L.evidence = [];
     L.photos = first.photos; L.followers = cur.followers.slice();
-    issueLog_(is.id, L.level, u.name, 'Chuyển cấp', 'Cấp ' + L.level + ' → ' + next.name + '. Lý do: ' + reason);
+    issueLog_(is.id, L.level, u.name, 'Chuyển cấp', 'Cấp ' + L.level + ' → ' + to.name + '. Lý do: ' + reason);
     return [L];
   });
 }
@@ -1257,10 +1286,11 @@ function apiIssueClose_(ctx, req) {
   if (!ev.length) throw uerr_('Cần ít nhất 1 ảnh bằng chứng để đóng');
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     var cur = is.current;
-    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng hoặc đã chuyển cấp');
-    if (!eqName_(cur.assignee, u.name)) throw uerr_('Chỉ người phụ trách mới đóng được vấn đề');
+    if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng');
+    if (!canClose_(u, is)) throw uerr_('Chỉ người phụ trách hoặc người được chuyển cấp đến mới đóng được vấn đề');
     var now = new Date();
-    cur.status = ST.CLOSED; cur.closedAt = now; cur.evidence = ev; cur.updatedAt = now;
+    is.levels.forEach(function (L) { L.status = ST.CLOSED; });
+    cur.closedAt = now; cur.evidence = ev; cur.updatedAt = now;
     if (req.note) cur.note = str_(req.note);
     issueLog_(is.id, cur.level, u.name, 'Đóng', str_(req.note) || 'Đã xử lý');
   });
@@ -1269,7 +1299,7 @@ function apiIssueClose_(ctx, req) {
 function apiIssueFollow_(ctx, req) {
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     var cur = is.current;
-    if (!(eqName_(cur.assignee, u.name) || eqName_(is.creator, u.name) || u.group === 'full')) throw uerr_('Bạn không thêm người theo dõi được');
+    if (!(eqName_(cur.assignee, u.name) || eqName_(holderName_(is), u.name) || eqName_(is.creator, u.name) || u.group === 'full')) throw uerr_('Bạn không thêm người theo dõi được');
     var add = namesFromUsernames_(req.add, u);
     var before = cur.followers.slice();
     add.forEach(function (n) { if (cur.followers.indexOf(n) < 0) cur.followers.push(n); });
