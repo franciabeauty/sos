@@ -431,9 +431,15 @@ textarea.input { height: auto; min-height: 88px; padding: 12px 16px; resize: ver
 @media (min-width: 1024px) {
   body { font-size: 15px; }
   .shell { padding: 0 0 0 232px; }
-  .topbar { margin-left: 0; border-radius: 0 0 0 22px; padding: 12px 28px; }
+  /* desktop: thanh trên gộp vào thanh bên, nằm ngay dưới logo SOS */
+  .topbar, .lite .topbar.glass, .topbar.glass { position: fixed; left: 14px; top: 78px; z-index: 46; width: 204px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 24px 16px; margin: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .topbar::after { content: ''; position: absolute; left: 20px; right: 20px; bottom: 0; height: 1px; background: var(--line); }
+  .topbar .brand { width: 100%; margin: 0 0 4px; }
+  .topbar .brand small { font-size: 12.5px; }
+  .topbar .icon-btn, .topbar .avatar { width: 38px; height: 38px; }
+  .menu { top: 120px; left: 230px; right: auto; transform-origin: top left; }
   .main { max-width: 1120px; padding: 22px 28px 40px; }
-  .tabbar { left: 14px; top: 14px; bottom: 14px; transform: none; width: 204px; flex-direction: column; justify-content: flex-start; border-radius: 26px; padding: 84px 10px 10px; gap: 4px; }
+  .tabbar { left: 14px; top: 14px; bottom: 14px; transform: none; width: 204px; flex-direction: column; justify-content: flex-start; border-radius: 26px; padding: 156px 10px 10px; gap: 4px; }
   .tabbar::before { content: 'SOS'; position: absolute; top: 22px; left: 24px; font-family: var(--num); font-weight: 700; font-size: 32px; letter-spacing: -.04em; background: linear-gradient(120deg, #037EF3, #0CB9C1 70%); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .tab { flex: none; height: 48px; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 16px; font-size: 14.5px; }
   .tab-ind { left: 10px; right: 10px; top: 0; bottom: auto; height: 48px; width: auto !important; }
