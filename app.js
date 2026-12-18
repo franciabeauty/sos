@@ -1491,6 +1491,7 @@
         ${u.can.export ? `<button class="btn btn-ghost btn-sm" id="expP">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
       <div class="progress-wrap">
         <div>
+          <div class="section-t desk-only" style="margin-top:0"><h4>Tổng quan</h4><span>${t} cửa hàng</span></div>
           <div class="ring-card glass">
             <div class="ring"><svg viewBox="0 0 120 120"><circle class="trk" cx="60" cy="60" r="${R}" fill="none" stroke-width="12"/>
               <defs><linearGradient id="rg" x1="0" x2="1"><stop offset="0" stop-color="${isPog ? '#037EF3' : '#00C16E'}"/><stop offset="1" stop-color="${isPog ? '#7552CC' : '#0CB9C1'}"/></linearGradient></defs>

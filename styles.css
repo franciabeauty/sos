@@ -455,7 +455,7 @@ textarea.input { height: auto; min-height: 88px; padding: 12px 16px; resize: ver
   .sheet-head { padding-top: 22px; }
   .fab { right: 34px; bottom: 34px; }
   .menu { top: 66px; right: 24px; }
-  .progress-wrap { display: grid; grid-template-columns: 340px 1fr; gap: 18px; align-items: start; }
+  .progress-wrap { display: grid; grid-template-columns: 380px 1fr; gap: 18px; align-items: start; }
 }
 @keyframes drawerIn { from { transform: translateX(100%); } }
 @keyframes drawerOut { to { transform: translateX(100%); } }
@@ -508,3 +508,11 @@ details.grp[open] .grp-body { animation: viewIn .3s var(--ease) both; }
 .ind.muted { color: var(--muted); background: rgba(134, 138, 147, .1); }
 .route-sum { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin: 0 0 12px; border-radius: var(--r-m); background: rgba(255, 255, 255, .7); border: 1px solid var(--line); font-size: 13.5px; color: var(--ink-2); }
 .route-sum .chip { margin-left: auto; height: 30px; }
+
+/* tiến độ: tiêu đề cột trái chỉ hiện trên máy tính để 2 thẻ thẳng hàng */
+.desk-only { display: none; }
+@media (min-width: 1024px) {
+  .section-t.desk-only { display: flex; }
+  .progress-wrap .ring-card { margin-top: 0; }
+  .mini.four div { white-space: normal; }
+}
