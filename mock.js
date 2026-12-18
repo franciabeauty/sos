@@ -113,7 +113,8 @@
       if (a === 'changePassword') return ok({ token: b.token, user: pub(me) });
       if (a === 'refresh') return ok({});
       if (a === 'bootstrap') {
-        const vis = STORES.filter(visible).map((s) => Object.assign({}, JSON.parse(JSON.stringify(s)), { canEdit: canEdit(s) }));
+        const cnt = {}; ISSUES.forEach((is) => { if (is.levels[is.levels.length - 1].status !== 'Đóng') cnt[is.code] = (cnt[is.code] || 0) + 1; });
+        const vis = STORES.filter(visible).map((s) => Object.assign({}, JSON.parse(JSON.stringify(s)), { canEdit: canEdit(s), issues: cnt[s.code] || 0 }));
         const mine = ISSUES.filter(issueVisible).map(out).filter((i) => (same(i.assignee, me.name) || same(i.holder, me.name)) && i.status !== 'Đóng');
         return ok({ user: pub(me), today: { weekday: dow, week, date: iso(now) }, stores: vis, issueTypes: ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Khác'], contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Nhân viên', 'Khác'], badge: { myOpen: mine.length, myOverdue: mine.filter((i) => i.overdue).length } });
       }

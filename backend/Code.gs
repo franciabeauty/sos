@@ -574,7 +574,11 @@ function apiBootstrap_(ctx) {
     o.canEdit = canEditStore_(u, s);
     return o;
   });
-  var issues = loadIssues_().filter(function (is) { return issueVisible_(u, is); });
+  var allIssues = loadIssues_();
+  var openByStore = {};
+  allIssues.forEach(function (is) { if (isOpen_(is.current)) openByStore[is.code] = (openByStore[is.code] || 0) + 1; });
+  stores.forEach(function (o) { o.issues = openByStore[o.code] || 0; });
+  var issues = allIssues.filter(function (is) { return issueVisible_(u, is); });
   var mine = issues.filter(function (is) { return isOpen_(is.current) && (eqName_(is.current.assignee, u.name) || eqName_(holderName_(is), u.name)); });
   return {
     user: publicUser_(u),

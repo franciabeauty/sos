@@ -481,6 +481,7 @@
   addEventListener('resize', () => moveInd());
   function setTab(id) {
     if (S.tab === id) { scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (S.tab === 'issues' && id !== 'issues') S.routeIssueCodes = null;
     S.tab = id;
     $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === id));
     moveInd();
@@ -495,6 +496,18 @@
     if (S.tab === 'stores') renderStores();
     else if (S.tab === 'issues') renderIssues();
     else renderProgress(S.tab);
+  }
+  // số issue đang mở trên thẻ cửa hàng lấy từ máy chủ (đếm mọi issue của cửa hàng), tải lại nền sau khi tạo/đóng/chuyển cấp
+  function refreshIssueCounts() {
+    api('bootstrap').then((b) => {
+      const m = {};
+      b.stores.forEach((s) => { m[s.code] = s.issues || 0; });
+      S.boot.stores.forEach((s) => { s.issues = m[s.code] || 0; });
+      S.boot.badge = b.badge;
+      store.set(LS.boot, JSON.stringify(S.boot));
+      updateBadge();
+      if (S.tab === 'stores' && !sheetStack.length) renderStores();
+    }).catch(() => {});
   }
   function updateBadge() {
     const t = $('.tab[data-tab=issues]');
@@ -593,14 +606,19 @@
   }
 
   function storeCard(s, i, showDist) {
-    const ct = s.contact.status === 'done' ? '<span class="tag done">Liên hệ</span>' : s.contact.status === 'refused' ? '<span class="tag warn">Không xin được LH</span>' : '<span class="tag todo">Chưa có liên hệ</span>';
-    const pg = s.pog === 'done' ? '<span class="tag done">POG</span>' : s.pog === 'na' ? '<span class="tag na">Không áp dụng POG</span>' : '<span class="tag todo">Chưa có POG</span>';
+    const ctCls = s.contact.status === 'done' ? 'ok' : s.contact.status === 'refused' ? 'warn' : 'bad';
+    const ctTip = s.contact.status === 'done' ? 'Đã cập nhật liên hệ' : s.contact.status === 'refused' ? 'Không xin được liên hệ' : 'Chưa có liên hệ';
+    const ct = `<span class="ind ${ctCls}" title="${ctTip}" aria-label="${ctTip}">${ic('phone', 'icon-xs')}</span>`;
+    const pgTip = s.pog === 'done' ? 'Đã có POG' : s.pog === 'na' ? 'Không áp dụng POG' : 'Chưa có POG';
+    const pg = `<span class="ind ${s.pog === 'todo' ? 'bad' : 'ok'}" title="${pgTip}" aria-label="${pgTip}">POG</span>`;
+    const n = s.issues || 0;
+    const iss = `<span class="ind ${n ? 'warn' : 'muted'}" title="${n} vấn đề đang mở" aria-label="${n} vấn đề đang mở">${ic('issue', 'icon-xs')}${n}</span>`;
     const dist = showDist && s.km != null ? `<div class="dist">${fmtKm(s.km)}<small>cách bạn</small></div>` : `<span style="color:var(--muted)">${ic('chev', 'icon-sm')}</span>`;
     return `<button class="store card" style="--i:${i};--cc:${chainColor(s.chain)}" data-code="${esc(s.code)}">
       <span class="chain-av">${esc(chainAbbr(s.chain))}</span>
       <span class="body"><span class="name" style="display:block">${esc(s.name)}</span>
         <span class="meta" style="display:block">${esc(s.code)} · ${esc(s.district || s.province)}${!isSR() && s.sr ? ' · ' + esc(s.sr) : ''}</span>
-        <span class="tags">${ct}${pg}</span></span>${dist}</button>`;
+        <span class="tags">${ct}${pg}${iss}</span></span>${dist}</button>`;
   }
   function bindStoreCards(root) {
     $$('.store[data-code]', root).forEach((b) => (b.onclick = () => { buzz(6); openStore(b.dataset.code); }));
@@ -621,11 +639,15 @@
       list = withDist(list);
       if (S.geo) list.sort((a, b) => (a.km ?? 1e9) - (b.km ?? 1e9));
       const done = list.filter((s) => s.contact.status === 'done' && (s.pog === 'done' || s.pog === 'na')).length;
+      const openIss = list.reduce((n, s) => n + (s.issues || 0), 0);
       area.innerHTML = `
         ${geoNotice()}
         <div class="list-meta"><span><b>${list.length}</b> cửa hàng · ${WD[t.weekday]} tuần ${t.week}</span><span>${done}/${list.length} đủ liên hệ và POG</span></div>
+        <div class="route-sum"><span class="ind ${openIss ? 'warn' : 'muted'}">${ic('issue', 'icon-xs')}${openIss}</span><span>${openIss ? openIss + ' vấn đề đang mở trên tuyến hôm nay' : 'Tuyến hôm nay không có vấn đề đang mở'}</span>${openIss ? '<button class="chip" id="routeIss">Xem</button>' : ''}</div>
         <div class="cards grid-2 stagger">${list.map((s, i) => storeCard(s, i, true)).join('')}</div>`;
       bindStoreCards(area); bindGeoNotice(area);
+      const ri = $('#routeIss', area);
+      if (ri) ri.onclick = () => { const codes = new Set(list.map((s) => s.code)); S.routeIssueCodes = codes; S.issueScope = 'all'; S.issueFilters = { status: ['Mở', 'Trễ hạn'], chain: [], ss: [], sr: [] }; setTab('issues'); };
       return;
     }
     if (mode === 'near') {
@@ -1096,6 +1118,7 @@
     const myOpen = mineAll.filter(isOpenIssue);
     const f = S.issueFilters;
     let list = S.issueScope === 'mine' ? mineAll : all;
+    if (S.routeIssueCodes) list = list.filter((i) => S.routeIssueCodes.has(i.code));
     list = list.filter((i) => (!f.status.length || f.status.includes(issueStatus(i))) && (!f.chain.length || f.chain.includes(i.chain)) && (!f.ss.length || f.ss.includes(i.ss)) && (!f.sr.length || f.sr.includes(i.sr)));
     const defs = [['status', 'Trạng thái'], ['chain', 'Chuỗi']].concat(isSR() ? [] : [['ss', 'Sales Sup'], ['sr', 'Sales Rep']]);
     v.innerHTML = `
@@ -1107,7 +1130,7 @@
       </div>
       <div class="seg glass"><button data-mode="mine">Giao cho tôi</button><button data-mode="all">Tất cả</button><span class="thumb"></span></div>
       <div class="chips">${defs.map(([k, l]) => `<button class="chip ${f[k].length ? 'on' : ''}" data-f="${k}">${l}${f[k].length ? ` <span class="n">${f[k].length}</span>` : ''}</button>`).join('')}
-        ${Object.values(f).some((x) => x.length) ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
+        ${S.routeIssueCodes ? `<span class="chip on">Tuyến hôm nay</span>` : ''}${Object.values(f).some((x) => x.length) || S.routeIssueCodes ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
       <div class="list-meta"><span><b>${list.length}</b> vấn đề</span>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
       <div class="cards stagger">${list.length ? list.map(issueCard).join('') : `<div class="empty">${emptyArt('check')}<b>${S.issueScope === 'mine' ? 'Không có vấn đề nào giao cho bạn' : 'Chưa có vấn đề nào'}</b>Gặp vấn đề tại cửa hàng thì bấm nút + để báo.</div>`}</div>`;
     const seg = $('.seg', v);
@@ -1125,7 +1148,7 @@
     }));
     $$('[data-f]', v).forEach((b) => (b.onclick = () => issueFilterPicker(b.dataset.f, defs.find((d) => d[0] === b.dataset.f)[1])));
     const clr = $('[data-clear]', v);
-    if (clr) clr.onclick = () => { S.issueFilters = { status: [], chain: [], ss: [], sr: [] }; drawIssues(); };
+    if (clr) clr.onclick = () => { S.issueFilters = { status: [], chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; drawIssues(); };
     $$('.issue', v).forEach((b) => (b.onclick = () => { buzz(6); openIssue(b.dataset.id); }));
     const ex = $('#expIssues', v);
     if (ex) ex.onclick = () => exportIssues(list);
@@ -1228,6 +1251,7 @@
       if (msg) toast(msg);
       if (fx === 'burst') burst(el); else if (fx === 'party') celebrate();
       loadIssues(true).then(() => { if (S.tab === 'issues') drawIssues(); }).catch(() => {});
+      refreshIssueCounts();
     };
     const act = async (a, btn) => {
       buzz(8);
@@ -1366,6 +1390,7 @@
         burst(btn);
         S.issues = null;
         if (S.tab === 'issues') renderIssues(); else loadIssues(true).catch(() => {});
+        refreshIssueCounts();
       } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
   }

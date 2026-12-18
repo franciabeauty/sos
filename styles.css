@@ -492,3 +492,13 @@ details.grp[open] .grp-body { animation: viewIn .3s var(--ease) both; }
 .grp-body .promo + .promo { border-top: 1px solid var(--line); }
 .mini.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .mini.four div { white-space: nowrap; }
+
+/* chỉ báo trên thẻ cửa hàng: liên hệ (icon điện thoại), POG, vấn đề */
+.ind { display: inline-flex; align-items: center; gap: 4px; height: 24px; min-width: 24px; justify-content: center; padding: 0 8px; border-radius: var(--r-pill); font-size: 11.5px; font-weight: 700; letter-spacing: .02em; font-family: var(--num); }
+.ind .icon-xs { width: 14px; height: 14px; flex: none; }
+.ind.ok { color: #008A4F; background: var(--mint-soft); }
+.ind.bad { color: #D63E25; background: var(--coral-soft); }
+.ind.warn { color: #9A6A00; background: var(--butter-soft); }
+.ind.muted { color: var(--muted); background: rgba(134, 138, 147, .1); }
+.route-sum { display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin: 0 0 12px; border-radius: var(--r-m); background: rgba(255, 255, 255, .7); border: 1px solid var(--line); font-size: 13.5px; color: var(--ink-2); }
+.route-sum .chip { margin-left: auto; height: 30px; }
