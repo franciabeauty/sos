@@ -161,21 +161,22 @@
     return j.data;
   }
 
-  function xhrPost(body, onProgress) {
+  // Gửi ảnh lên Apps Script. Không dùng XHR upload.onprogress vì nó bắt trình duyệt gửi preflight (OPTIONS),
+  // Apps Script không trả lời preflight -> lỗi mất kết nối. % hiển thị là ước lượng theo dung lượng.
+  function xhrPost(body, onProgress, bytes) {
     if (MOCK) {
       return new Promise(async (resolve) => {
         for (let p = 0; p <= 1; p += 0.2) { onProgress && onProgress(p); await sleep(120); }
         resolve(await window.SOSMock.handle(body));
       });
     }
-    return new Promise((resolve, reject) => {
-      const x = new XMLHttpRequest();
-      x.open('POST', CFG.API_URL);
-      x.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
-      x.onload = () => { try { resolve(JSON.parse(x.responseText)); } catch (e) { reject(new Error('Upload lỗi (' + x.status + ')')); } };
-      x.onerror = () => reject(new Error('Mất kết nối khi upload ảnh'));
-      x.send(JSON.stringify(body));
-    });
+    const est = 1800 + ((bytes || 0) / (350 * 1024)) * 1000; // ~350 KB/s trên 4G + thời gian máy chủ
+    const t0 = Date.now();
+    const tick = onProgress ? setInterval(() => onProgress(Math.min(0.92, 1 - Math.exp(-((Date.now() - t0) / est) * 2.2))), 200) : null;
+    return fetch(CFG.API_URL, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
+      .then((r) => r.json().catch(() => { throw new Error('Upload lỗi (' + r.status + ')'); }))
+      .catch((e) => { throw new Error(e && /Upload lỗi/.test(e.message) ? e.message : 'Mất kết nối khi upload ảnh, kiểm tra mạng rồi thử lại'); })
+      .finally(() => { if (tick) clearInterval(tick); onProgress && onProgress(1); });
   }
   function toB64(blob) {
     return new Promise((res, rej) => {
@@ -190,7 +191,7 @@
     const base = Object.assign({ token: S.token, name: file.name, mime: file.type || 'image/jpeg' }, meta);
     if (file.size <= SINGLE_MAX) {
       const data = await toB64(file);
-      const j = await xhrPost(Object.assign({ action: 'uploadFile', data }, base), onProgress);
+      const j = await xhrPost(Object.assign({ action: 'uploadFile', data }, base), onProgress, file.size);
       if (!j.ok) throw new Error(j.error || 'Upload lỗi');
       return j.data;
     }
@@ -198,7 +199,7 @@
     const step = init.chunkBytes || 8 * 1024 * 1024;
     for (let off = 0; off < file.size; off += step) {
       const data = await toB64(file.slice(off, off + step));
-      const j = await xhrPost({ action: 'uploadChunk', token: S.token, uploadId: init.uploadId, offset: off, data }, (p) => onProgress && onProgress((off + p * Math.min(step, file.size - off)) / file.size));
+      const j = await xhrPost({ action: 'uploadChunk', token: S.token, uploadId: init.uploadId, offset: off, data }, (p) => onProgress && onProgress((off + p * Math.min(step, file.size - off)) / file.size), Math.min(step, file.size - off));
       if (!j.ok) throw new Error(j.error || 'Upload lỗi');
     }
     return api('uploadFinish', { uploadId: init.uploadId, note: meta.note || '' });
