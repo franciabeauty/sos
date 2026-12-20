@@ -85,6 +85,7 @@ var ROUTES = {
   issueEscalate:      { fn: apiIssueEscalate_ },
   issueClose:         { fn: apiIssueClose_ },
   issueFollow:        { fn: apiIssueFollow_ },
+  issueDelete:        { fn: apiIssueDelete_ },
   users:              { fn: apiUsers_ },
   adminUsers:         { fn: apiAdminUsers_ },
   adminResetPassword: { fn: apiAdminResetPassword_ }
@@ -359,6 +360,10 @@ function userByName_(list, name, role) {
   }
   return null;
 }
+// Sales Rep không được tạo vấn đề; các vai trò khác tạo được trên cửa hàng mình thấy
+function canCreateIssue_(u) {
+  return u.group !== 'sr' && u.group !== 'none';
+}
 function publicUser_(u) {
   return {
     username: u.username, name: u.name, role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role, group: u.group,
@@ -368,7 +373,8 @@ function publicUser_(u) {
       editOwnStores: u.group === 'full' || u.group === 'ss' || u.group === 'sr',
       export: u.group !== 'sr',
       admin: u.role === 'admin',
-      editAllIssues: u.group === 'full'
+      editAllIssues: u.group === 'full',
+      createIssue: canCreateIssue_(u)
     }
   };
 }
@@ -584,7 +590,7 @@ function apiBootstrap_(ctx) {
     user: publicUser_(u),
     today: todayInfo_(),
     stores: stores,
-    issueTypes: ISSUE_TYPES,
+    issueTypes: ISSUE_TYPES, deleteReasons: DELETE_REASONS,
     contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Trưởng ca', 'Nhân viên', 'Khác'],
     refuseReasons: REFUSE_REASONS,
     badge: { myOpen: mine.length, myOverdue: mine.filter(function (is) { return is.overdue; }).length }
@@ -1065,10 +1071,32 @@ function involved_(u, is) {
     return eqName_(L.assignee, u.name) || eqName_(L.escTo, u.name) || L.followers.some(function (f) { return eqName_(f, u.name); });
   });
 }
+function storeIndex_() {
+  if (MEMO_.storeIndex) return MEMO_.storeIndex;
+  var m = {};
+  readStores_().forEach(function (s) { m[String(s.code)] = s; });
+  MEMO_.storeIndex = m;
+  return m;
+}
+// Sales Rep chỉ thấy vấn đề của cửa hàng mình phụ trách (theo Store list, hoặc SR ghi trên vấn đề)
+function srOwnsIssue_(u, is) {
+  if (eqName_(is.sr, u.name)) return true;
+  var s = storeIndex_()[String(is.code)];
+  return !!s && (eqName_(s.sr, u.name) || eqName_(s.mcp, u.name));
+}
 function issueVisible_(u, is) {
   if (u.group === 'full' || u.group === 'viewall') return true;
+  if (u.group === 'sr') return srOwnsIssue_(u, is);
   if (u.group === 'ss' && eqName_(is.ss, u.name)) return true;
   return involved_(u, is);
+}
+function splitSkus_(L) {
+  var ids = String(L.sku || '').split(/\s*[\n,;]\s*/).filter(function (x) { return x; });
+  var names = String(L.skuName || '').split(/\n/).map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+  if (ids.length <= 1 && names.length > 1 && !ids.length) return names.map(function (n) { return { id: '', name: n }; });
+  var n = Math.max(ids.length, names.length), out = [];
+  for (var i = 0; i < n; i++) out.push({ id: ids[i] || '', name: names[i] || '' });
+  return out;
 }
 function issueOut_(u, is) {
   var cur = is.current;
@@ -1084,7 +1112,7 @@ function issueOut_(u, is) {
   };
   return {
     id: is.id, created: iso_(is.created), type: is.type, title: is.title, code: is.code, store: is.store, chain: is.chain,
-    ss: is.ss, sr: is.sr, creator: is.creator, sku: is.levels[0].sku, skuName: is.levels[0].skuName,
+    ss: is.ss, sr: is.sr, creator: is.creator, sku: is.levels[0].sku, skuName: is.levels[0].skuName, skus: splitSkus_(is.levels[0]),
     detail: is.levels[0].detail, photos: is.levels[0].photos, followers: cur.followers,
     level: cur.level, assignee: cur.assignee, holder: holder, deadline: iso_(cur.deadline),
     status: open ? (is.overdue ? ST.LATE : ST.OPEN) : ST.CLOSED,
@@ -1093,7 +1121,8 @@ function issueOut_(u, is) {
       escalate: open && meHolder && opts.length > 0,
       close: canClose_(u, is),
       follow: eqName_(cur.assignee, u.name) || meHolder || eqName_(is.creator, u.name) || u.group === 'full',
-      comment: true
+      comment: true,
+      delete: eqName_(is.creator, u.name)
     },
     escalateOptions: meHolder ? opts.map(function (x) { return { username: x.username, name: x.name, roleLabel: ROLE_LABEL[x.role] || x.role }; }) : []
   };
@@ -1191,7 +1220,12 @@ function deadlineFrom_(v) {
 
 function apiIssueCreate_(ctx, req) {
   var u = ctx.user;
+  if (!canCreateIssue_(u)) throw uerr_('Sales Rep không được tạo vấn đề. Báo Sales Sup để tạo giúp.');
   var s = storeFor_(u, req.code);
+  var skus = (Array.isArray(req.skus) ? req.skus : []).map(function (x) { return { id: str_(x && x.id), name: str_(x && x.name) }; })
+    .filter(function (x) { return x.id || x.name; });
+  if (!skus.length && (req.sku || req.skuName)) skus = [{ id: str_(req.sku), name: str_(req.skuName) }];
+  if (skus.length > 50) throw uerr_('Chọn tối đa 50 SKU');
   var type = str_(req.type), title = str_(req.title);
   if (ISSUE_TYPES.indexOf(type) < 0) throw uerr_('Chọn loại vấn đề');
   if (!title) throw uerr_('Nhập tên vấn đề');
@@ -1204,8 +1238,8 @@ function apiIssueCreate_(ctx, req) {
     var data = loadIssueLevels_();
     var now = new Date();
     var L = {
-      id: nextIssueId_(), created: now, type: type, title: title, code: s.code, store: s.name, sku: str_(req.sku),
-      skuName: str_(req.skuName), detail: str_(req.detail), assignee: assignee.name, followers: followers,
+      id: nextIssueId_(), created: now, type: type, title: title, code: s.code, store: s.name, sku: skus.map(function (x) { return x.id; }).join('\n'),
+      skuName: skus.map(function (x) { return x.name; }).join('\n'), detail: str_(req.detail), assignee: assignee.name, followers: followers,
       photos: (req.photos || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); }), deadline: deadlineFrom_(req.deadline),
       escalated: '', status: ST.OPEN, closedAt: '', evidence: [], level: 1, chain: s.chain, ss: s.ss, sr: s.sr,
       creator: u.name, escBy: '', escReason: '', note: '', updatedAt: now, escTo: ''
@@ -1282,6 +1316,36 @@ function apiIssueEscalate_(ctx, req) {
     L.photos = first.photos; L.followers = cur.followers.slice();
     issueLog_(is.id, L.level, u.name, 'Chuyển cấp', 'Cấp ' + L.level + ' → ' + to.name + '. Lý do: ' + reason);
     return [L];
+  });
+}
+
+var DELETE_REASONS = ['Sai thông tin', 'Tạo trùng'];
+var DELETED_SHEET = 'Issue_Deleted';
+// Người tạo xoá vấn đề: bỏ khỏi Issue tracker, lưu bản sao sang sheet Issue_Deleted kèm lý do
+function apiIssueDelete_(ctx, req) {
+  var u = ctx.user, id = str_(req.id), reason = str_(req.reason);
+  if (!reason) throw uerr_('Chọn hoặc nhập lý do xoá');
+  return withLock_(function () {
+    var data = loadIssueLevels_();
+    var mine = data.levels.filter(function (L) { return L.id === id; });
+    if (!mine.length) throw uerr_('Không tìm thấy vấn đề ' + id);
+    var is = groupIssues_(mine)[0];
+    if (!issueVisible_(u, is)) throw uerr_('Bạn không có quyền với vấn đề này');
+    if (!eqName_(is.creator, u.name)) throw uerr_('Chỉ người tạo mới xoá được vấn đề');
+    var book = book_('STORE_MASTER');
+    var del = book.getSheetByName(DELETED_SHEET);
+    var head = data.t.sh.getRange(1, 1, 1, data.t.width).getDisplayValues()[0];
+    if (!del) {
+      del = book.insertSheet(DELETED_SHEET);
+      del.getRange(1, 1, 1, head.length + 3).setValues([head.concat(['Xoá lúc', 'Người xoá', 'Lý do xoá'])]).setFontWeight('bold');
+      del.setFrozenRows(1);
+    }
+    var now = new Date();
+    var rows = mine.map(function (L) { return levelToRow_(L, data.t.H, data.t.width).concat([now, u.name, reason]); });
+    del.getRange(del.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    saveIssueLevels_(data.t, data.levels.filter(function (L) { return L.id !== id; }));
+    issueLog_(id, is.current.level, u.name, 'Xoá', reason);
+    return { id: id, deleted: true };
   });
 }
 

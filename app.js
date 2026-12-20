@@ -113,7 +113,8 @@
     trophy: 'M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5c0 3 1.5 4.5 3.7 4.8M16 6h3.5c0 3-1.5 4.5-3.7 4.8M12 13v4M8.5 20h7M10 17h4v3h-4z',
     play: 'M8 5.5v13l10-6.5z',
     history: 'M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8M12 8v4l3 2',
-    edit: 'M4 20h4l10.5-10.5-4-4L4 16zM13 7l4 4'
+    edit: 'M4 20h4l10.5-10.5-4-4L4 16zM13 7l4 4',
+    trash: 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5'
   };
   const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
@@ -776,12 +777,12 @@
           <div class="acts">
             <a href="${maps}" target="_blank" rel="noopener">${ic('nav', 'icon-sm')} Chỉ đường</a>
             ${s.contact.phone ? `<a href="tel:${esc(s.contact.phone)}">${ic('phone', 'icon-sm')} Gọi ${esc(firstName(s.contact.name))}</a>` : ''}
-            <button data-new-issue>${ic('issue', 'icon-sm')} Báo vấn đề</button>
+            ${canCreateIssue() ? `<button data-new-issue>${ic('issue', 'icon-sm')} Báo vấn đề</button>` : ''}
           </div>
         </div>
         <div class="tabs2" id="st2">${[['contact', 'Liên hệ'], ['assort', 'Assortment'], ['ctkm', 'CTKM'], ['pog', 'POG']].map(([k, l]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}<span class="thumb"></span></div>
         <div id="stPane"></div>`;
-      $('[data-new-issue]', sh.body).onclick = () => openIssueCreate(s.code);
+      const ni = $('[data-new-issue]', sh.body); if (ni) ni.onclick = () => openIssueCreate(s.code);
       const tabsEl = $('#st2', sh.body);
       const place = () => { const on = $('button.on', tabsEl), th = $('.thumb', tabsEl); th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft - 4}px)`; };
       $$('button', tabsEl).forEach((b) => (b.onclick = () => { buzz(5); cur = b.dataset.k; $$('button', tabsEl).forEach((x) => x.classList.toggle('on', x === b)); place(); pane(); }));
@@ -1101,7 +1102,13 @@
     if (S.tab !== 'issues') return;
     drawIssues();
   }
+  // Sales Rep không được tạo vấn đề
+  function canCreateIssue() {
+    const u = S.user || {};
+    return u.group !== 'sr' && u.role !== 'sr' && !(u.can && u.can.createIssue === false);
+  }
   function addFab() {
+    if (!canCreateIssue()) return;
     if ($('.fab')) return;
     const b = document.createElement('button');
     b.className = 'fab'; b.setAttribute('aria-label', 'Tạo vấn đề'); b.innerHTML = ic('plus');
@@ -1132,7 +1139,7 @@
       <div class="chips">${defs.map(([k, l]) => `<button class="chip ${f[k].length ? 'on' : ''}" data-f="${k}">${l}${f[k].length ? ` <span class="n">${f[k].length}</span>` : ''}</button>`).join('')}
         ${S.routeIssueCodes ? `<span class="chip on">Tuyến hôm nay</span>` : ''}${Object.values(f).some((x) => x.length) || S.routeIssueCodes ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
       <div class="list-meta"><span><b>${list.length}</b> vấn đề</span>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
-      <div class="cards stagger">${list.length ? list.map(issueCard).join('') : `<div class="empty">${emptyArt('check')}<b>${S.issueScope === 'mine' ? 'Không có vấn đề nào giao cho bạn' : 'Chưa có vấn đề nào'}</b>Gặp vấn đề tại cửa hàng thì bấm nút + để báo.</div>`}</div>`;
+      <div class="cards stagger">${list.length ? list.map(issueCard).join('') : `<div class="empty">${emptyArt('check')}<b>${S.issueScope === 'mine' ? 'Không có vấn đề nào giao cho bạn' : 'Chưa có vấn đề nào'}</b>${canCreateIssue() ? 'Gặp vấn đề tại cửa hàng thì bấm nút + để báo.' : 'Vấn đề của các cửa hàng bạn phụ trách sẽ hiện ở đây.'}</div>`}</div>`;
     const seg = $('.seg', v);
     $$('button', seg).forEach((b) => b.classList.toggle('on', b.dataset.mode === S.issueScope));
     const th = $('.thumb', seg), on = $('button.on', seg);
@@ -1206,12 +1213,13 @@
       const actions = [];
       if (is.can.escalate) actions.push(`<button class="btn btn-ghost" data-act="esc">${ic('up', 'icon-sm')} Chuyển cấp</button>`);
       if (is.can.close) actions.push(`<button class="btn btn-mint" data-act="close">${ic('check', 'icon-sm')} Đóng vấn đề</button>`);
+      if (is.can.delete) actions.push(`<button class="btn btn-ghost btn-danger" data-act="del">${ic('trash', 'icon-sm')} Xoá</button>`);
       sh.body.innerHTML = `
         <div class="card" style="padding:14px;margin-bottom:12px">
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${statusTag(st)}<span class="tag warn plain">Cấp ${is.level}</span>${due.text && isOpenIssue(is) ? `<span class="due ${due.cls}" style="margin-left:auto">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div>
           <dl class="kv" style="padding:12px 0 0">
             <dt>Cửa hàng</dt><dd><a href="#" data-store="${esc(is.code)}">${esc(is.store)}</a><br><small style="color:var(--muted)">${esc(is.chain)} · ${esc(is.code)}</small></dd>
-            ${is.sku || is.skuName ? `<dt>SKU</dt><dd>${esc(is.sku)} ${esc(is.skuName)}</dd>` : ''}
+            ${(is.skus && is.skus.length) || is.sku || is.skuName ? `<dt>SKU</dt><dd>${(is.skus && is.skus.length ? is.skus : [{ id: is.sku, name: is.skuName }]).map((x) => `<div><span style="color:var(--muted);font-variant-numeric:tabular-nums">${esc(x.id)}</span> ${esc(x.name)}</div>`).join('')}</dd>` : ''}
             <dt>Chi tiết</dt><dd style="white-space:pre-wrap">${esc(is.detail) || '—'}</dd>
             <dt>Người phụ trách</dt><dd>${esc(is.assignee)}</dd>
             ${is.level > 1 ? `<dt>Đang ở cấp ${is.level}</dt><dd>${esc(issueHolder(is))}</dd>` : ''}
@@ -1257,6 +1265,13 @@
       buzz(8);
       if (a === 'esc') openEscalate(is, (name) => refresh('Đã chuyển cấp cho ' + name));
       if (a === 'close') openCloseIssue(is, () => refresh('Đã đóng vấn đề', 'party'));
+      if (a === 'del') openDeleteIssue(is, () => {
+        sh.close();
+        toast('Đã xoá ' + is.id);
+        S.issues = null;
+        if (S.tab === 'issues') renderIssues(); else loadIssues(true).catch(() => {});
+        refreshIssueCounts();
+      });
       if (a === 'follow') {
         const users = (await getUsers()).filter((u) => !is.followers.includes(u.name) && !same(u.name, is.assignee) && !same(u.name, issueHolder(is)));
         pickUsers('Thêm người theo dõi', users, [], async (sel) => {
@@ -1268,6 +1283,29 @@
     draw();
   }
 
+  // chọn nhiều SKU, gom sẵn theo brand → subbrand
+  function pickSkus(items, selected, cb) {
+    const sel = new Set(selected);
+    const groups = groupBrand(items, (x) => x.brand, (x) => x.sub);
+    const sh = openSheet({
+      title: 'Sản phẩm liên quan', sub: items.length + ' sản phẩm trong assortment', wide: true,
+      body: `<div class="search">${ic('search')}<input class="input" id="sq" placeholder="Tìm mã hoặc tên sản phẩm"></div>
+        <div id="skuPick">${groupHTML(groups, (x) => `<button type="button" class="pick sku ${sel.has(x.id) ? 'on' : ''}" data-v="${esc(x.id)}"><span class="box">${ic('check')}</span><span class="code">${esc(x.id)}</span><span>${esc(x.name)}</span></button>`, { collapsed: items.length > 30 })}</div>`,
+      foot: `<button class="btn btn-ghost" id="sClr">Bỏ chọn</button><button class="btn btn-primary" id="sOk">Xong</button>`
+    });
+    const p = $('#skuPick', sh.el);
+    const count = () => { $('#sOk', sh.el).textContent = sel.size ? `Xong · ${sel.size}` : 'Xong'; };
+    $$('.pick', p).forEach((b) => (b.onclick = (e) => { e.preventDefault(); buzz(5); const v = b.dataset.v; sel.has(v) ? sel.delete(v) : sel.add(v); b.classList.toggle('on'); count(); }));
+    $('#sq', sh.el).oninput = (e) => {
+      const q = fold(e.target.value);
+      $$('.sku', p).forEach((r) => r.classList.toggle('hidden', !fold(r.textContent).includes(q)));
+      $$('.grp', p).forEach((g) => { const any = $$('.sku:not(.hidden)', g).length; g.classList.toggle('hidden', !any); if (q && any) g.open = true; });
+      $$('.brand-blk', p).forEach((b) => b.classList.toggle('hidden', !$$('.grp:not(.hidden)', b).length));
+    };
+    $('#sClr', sh.el).onclick = () => { sel.clear(); $$('.pick', p).forEach((b) => b.classList.remove('on')); count(); };
+    $('#sOk', sh.el).onclick = () => { sh.close(); cb(Array.from(sel)); };
+    count();
+  }
   function pickUsers(title, users, selected, cb) {
     const sel = new Set(selected);
     const sh = openSheet({
@@ -1324,6 +1362,7 @@
     const users = await getUsers().catch(() => []);
     let store = code ? storeByCode(code) : null;
     let followers = [];
+    let skuList = [], skus = [];
     const types = S.boot.issueTypes;
     const sh = openSheet({
       title: 'Báo vấn đề', sub: 'Giao cho người phụ trách, hạn mặc định 3 ngày',
@@ -1332,7 +1371,7 @@
         <div class="field"><span>Cửa hàng</span><button type="button" class="input" id="pickStore" style="text-align:left;display:flex;align-items:center;gap:8px">${store ? esc(store.name) : '<span style="color:var(--muted)">Chọn cửa hàng</span>'}</button></div>
         <div class="field"><span>Loại vấn đề</span><div class="radio-row" id="types">${types.map((t, i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
         <label class="field"><span>Tên vấn đề</span><input class="input" name="title" placeholder="VD: Hết hàng Bigen Speedy 4"></label>
-        <label class="field"><span>Sản phẩm liên quan (không bắt buộc)</span><select class="input" name="sku" id="skuSel"><option value="">— Không chọn —</option></select></label>
+        <div class="field"><span>Sản phẩm liên quan (không bắt buộc, chọn được nhiều)</span><button type="button" class="input" id="pickSku" style="text-align:left;display:flex;align-items:center;gap:8px"><span style="color:var(--muted)">Chọn sản phẩm</span></button><div class="sku-chips" id="skuChips"></div></div>
         <label class="field"><span>Chi tiết</span><textarea class="input" name="detail" placeholder="Mô tả tình trạng, số lượng, đã trao đổi với ai…"></textarea></label>
         <div class="field"><span>Hình ảnh</span><div id="iphotos"></div></div>
         <label class="field"><span>Người phụ trách</span><select class="input" name="assignee" id="asg"></select></label>
@@ -1354,15 +1393,24 @@
       const opts = chain.slice();
       if (me && !opts.some((u) => u.username === me.username)) opts.push(me);
       asg.innerHTML = opts.map((u, i) => `<option value="${esc(u.username)}" ${i === 0 ? 'selected' : ''}>${esc(u.name)} · ${esc(u.roleLabel)}</option>`).join('') || '<option value="">Chọn cửa hàng trước</option>';
-      const sel = $('#skuSel', sh.el);
-      sel.innerHTML = '<option value="">— Không chọn —</option>';
+      skus = []; skuList = []; drawSkus();
       if (store) {
         try {
           const d = S.details[store.code] || await api('storeDetail', { code: store.code });
           S.details[store.code] = d;
-          sel.innerHTML += (d.assortment || []).map((a) => `<option value="${esc(a.id)}">${esc(a.id)} · ${esc(a.name)}</option>`).join('');
+          skuList = (d.assortment || []).map((x) => (x.sub ? x : Object.assign({}, x, { brand: classify(x.name)[0], sub: classify(x.name)[1] })));
         } catch (e) {}
       }
+    };
+    const drawSkus = () => {
+      $('#pickSku', sh.el).innerHTML = skus.length ? `${ic('check', 'icon-sm')} Đã chọn ${skus.length} sản phẩm` : '<span style="color:var(--muted)">Chọn sản phẩm</span>';
+      $('#skuChips', sh.el).innerHTML = skus.map((x) => `<span class="chip on sku-chip">${esc(x.id)} · ${esc(x.name)}<button type="button" data-rm="${esc(x.id)}" aria-label="Bỏ">${ic('x', 'icon-xs')}</button></span>`).join('');
+      $$('#skuChips [data-rm]', sh.el).forEach((b) => (b.onclick = () => { skus = skus.filter((x) => x.id !== b.dataset.rm); drawSkus(); }));
+    };
+    $('#pickSku', sh.el).onclick = () => {
+      if (!store) { toast('Chọn cửa hàng trước', 'info'); return; }
+      if (!skuList.length) { toast('Cửa hàng này chưa có assortment', 'info'); return; }
+      pickSkus(skuList, skus.map((x) => x.id), (sel) => { skus = skuList.filter((x) => sel.includes(x.id)).map((x) => ({ id: x.id, name: x.name })); drawSkus(); });
     };
     fillStore();
     $('#pickStore', sh.el).onclick = () => pickStore((s) => { store = s; fillStore(); });
@@ -1378,10 +1426,9 @@
       busy(btn, true, photos.files.length ? 'Đang tải ảnh…' : 'Đang tạo…');
       try {
         const ids = await photos.upload('issue');
-        const skuOpt = f.sku.selectedOptions[0];
         const r = await api('issueCreate', {
           code: store.code, type, title: f.title.value.trim(), detail: f.detail.value.trim(),
-          sku: f.sku.value, skuName: f.sku.value ? skuOpt.textContent.split(' · ').slice(1).join(' · ') : '',
+          skus,
           assignee: f.assignee.value, followers, photos: ids,
           deadline: f.deadline.value ? new Date(f.deadline.value).toISOString() : ''
         });
@@ -1432,6 +1479,30 @@
         sh.close();
         done((opts.find((u) => u.username === to) || {}).name || '');
       } catch (x) { busy(btn, false); err.textContent = x.message; }
+    };
+  }
+  function openDeleteIssue(is, done) {
+    const reasons = (S.boot.deleteReasons && S.boot.deleteReasons.length ? S.boot.deleteReasons : ['Sai thông tin', 'Tạo trùng']).concat(['Lý do khác']);
+    let pick = reasons[0];
+    const sh = openSheet({
+      title: 'Xoá vấn đề', sub: `${esc(is.id)} · không hoàn tác được`,
+      body: `<div class="field"><span>Lý do xoá</span><div class="radio-row" id="dr">${reasons.map((r, i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div></div>
+        <label class="field" id="drOther" hidden><span>Nhập lý do</span><textarea class="input" id="drText" placeholder="Vì sao xoá vấn đề này"></textarea></label><div class="form-error"></div>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-danger" id="dOk">${ic('trash', 'icon-sm')} Xoá vấn đề</button>`
+    });
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    $$('#dr .chip', sh.el).forEach((b) => (b.onclick = () => {
+      buzz(5); pick = b.dataset.r;
+      $$('#dr .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b));
+      $('#drOther', sh.el).hidden = pick !== 'Lý do khác';
+      if (pick === 'Lý do khác') $('#drText', sh.el).focus();
+    }));
+    $('#dOk', sh.el).onclick = async (e) => {
+      const btn = e.currentTarget, err = $('.form-error', sh.el);
+      const reason = pick === 'Lý do khác' ? $('#drText', sh.el).value.trim() : pick;
+      if (!reason) { err.textContent = 'Nhập lý do xoá'; return; }
+      busy(btn, true, 'Đang xoá…');
+      try { await api('issueDelete', { id: is.id, reason }); sh.close(); done(); } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
   }
   function openCloseIssue(is, done) {

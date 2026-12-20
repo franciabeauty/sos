@@ -62,6 +62,7 @@ class Sheet {
   getDataRange() { return new Range(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.width(), 1)); }
   appendRow(row) { const r = this.getLastRow() + 1; this.ensure(r, row.length); row.forEach((v, i) => { this.data[r - 1][i] = (typeof v === 'string' && v.startsWith("'")) ? v.slice(1) : v; }); }
   setRowHeight() {}
+  setFrozenRows() {}
 }
 class Range {
   constructor(sh, r, c, nr, nc) { this.sh = sh; this.r = r; this.c = c; this.nr = nr; this.nc = nc; }
@@ -74,6 +75,7 @@ class Range {
   setValues(vals) { this.sh.ensure(this.r + vals.length - 1, this.c + vals[0].length - 1); vals.forEach((row, i) => row.forEach((v, j) => { this.sh.data[this.r - 1 + i][this.c - 1 + j] = v; delete this.sh.formulas[(this.r + i) + ':' + (this.c + j)]; })); return this; }
   setValue(v) { return this.setValues([[v]]); }
   setFormula(f) { this.sh.ensure(this.r, this.c); this.sh.formulas[this.r + ':' + this.c] = f; this.sh.data[this.r - 1][this.c - 1] = ''; return this; }
+  setFontWeight() { return this; }
   setNumberFormat(f) { for (let j = 0; j < this.nc; j++) this.sh.fmt[this.c + j] = f; return this; }
   clearContent() { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) { const row = this.sh.data[this.r - 1 + i]; if (row) row[this.c - 1 + j] = ''; delete this.sh.formulas[(this.r + i) + ':' + (this.c + j)]; } return this; }
   setRichTextValue(rt) { this.sh.ensure(this.r, this.c); this.sh.rich[this.r + ':' + this.c] = rt; this.sh.data[this.r - 1][this.c - 1] = rt.text; return this; }
@@ -81,6 +83,7 @@ class Range {
 class Book {
   constructor(sheets) { this.sheets = sheets; }
   getSheetByName(n) { return this.sheets[n] || null; }
+  insertSheet(n) { const sh = new Sheet(n, []); this.sheets[n] = sh; return sh; }
 }
 
 const BOOKS = {};
