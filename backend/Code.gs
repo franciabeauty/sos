@@ -86,6 +86,7 @@ var ROUTES = {
   issueClose:         { fn: apiIssueClose_ },
   issueFollow:        { fn: apiIssueFollow_ },
   issueDelete:        { fn: apiIssueDelete_ },
+  issueEdit:          { fn: apiIssueEdit_ },
   users:              { fn: apiUsers_ },
   adminUsers:         { fn: apiAdminUsers_ },
   adminResetPassword: { fn: apiAdminResetPassword_ }
@@ -1193,7 +1194,8 @@ function issueOut_(u, is) {
       close: canClose_(u, is),
       follow: eqName_(cur.assignee, u.name) || meHolder || eqName_(is.creator, u.name) || u.group === 'full',
       comment: true,
-      delete: eqName_(is.creator, u.name)
+      delete: eqName_(is.creator, u.name),
+      edit: canEditIssue_(u, is)
     },
     escalateOptions: meHolder ? opts.map(function (x) { return { username: x.username, name: x.name, roleLabel: ROLE_LABEL[x.role] || x.role }; }) : []
   };
@@ -1353,6 +1355,54 @@ function apiIssueUpdate_(ctx, req) {
     }
     cur.updatedAt = new Date();
     if (changes.length) issueLog_(is.id, cur.level, u.name, 'Cập nhật', changes.join('; '));
+  });
+}
+
+// Sửa vấn đề sau khi tạo: người tạo, Admin, KAM
+function canEditIssue_(u, is) {
+  return eqName_(is.creator, u.name) || u.group === 'full';
+}
+function apiIssueEdit_(ctx, req) {
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    if (!canEditIssue_(u, is)) throw uerr_('Chỉ người tạo, Admin hoặc KAM được sửa vấn đề');
+    var first = is.levels[0], cur = is.current, changes = [];
+    var all = levels.filter(function (L) { return L.id === is.id; });
+    var setAll = function (k, v) { all.forEach(function (L) { L[k] = v; }); };
+    if (req.type !== undefined) {
+      var type = str_(req.type);
+      if (ISSUE_TYPES.indexOf(type) < 0) throw uerr_('Chọn loại vấn đề');
+      if (type !== first.type) { changes.push('Loại: ' + first.type + ' → ' + type); setAll('type', type); }
+    }
+    if (req.title !== undefined) {
+      var title = str_(req.title);
+      if (!title) throw uerr_('Nhập tên vấn đề');
+      if (title !== first.title) { changes.push('Tên: ' + title); setAll('title', title); }
+    }
+    if (req.detail !== undefined && str_(req.detail) !== first.detail) { changes.push('Chi tiết'); setAll('detail', str_(req.detail)); }
+    if (Array.isArray(req.skus)) {
+      var skus = req.skus.map(function (x) { return { id: str_(x && x.id), name: str_(x && x.name) }; }).filter(function (x) { return x.id || x.name; });
+      if (skus.length > 50) throw uerr_('Chọn tối đa 50 SKU');
+      var ids = skus.map(function (x) { return x.id; }).join('\n');
+      if (ids !== first.sku) { changes.push('SKU: ' + (skus.length ? skus.map(function (x) { return x.id; }).join(', ') : 'bỏ hết')); setAll('sku', ids); setAll('skuName', skus.map(function (x) { return x.name; }).join('\n')); }
+    }
+    if (Array.isArray(req.photos)) {
+      var ph = req.photos.filter(function (x) { return /^[\w-]{20,}$/.test(x); });
+      if (ph.length > 10) throw uerr_('Tối đa 10 ảnh');
+      if (ph.join() !== (first.photos || []).join()) { changes.push('Ảnh: ' + ph.length + ' ảnh'); setAll('photos', ph); }
+    }
+    if (req.assignee) {
+      var a = findUser_(usersCached_(), req.assignee);
+      if (!a) throw uerr_('Người phụ trách không hợp lệ');
+      if (a.role === 'admin') throw uerr_('Không giao vấn đề cho Admin');
+      if (!eqName_(a.name, first.assignee)) { changes.push('Người phụ trách: ' + first.assignee + ' → ' + a.name); setAll('assignee', a.name); }
+    }
+    if (req.deadline) {
+      var d = parseDate_(req.deadline);
+      if (d && isOpen_(cur) && (!cur.deadline || d.getTime() !== cur.deadline.getTime())) { changes.push('Thời hạn cấp ' + cur.level + ' → ' + fmt_(d)); cur.deadline = d; }
+    }
+    if (!changes.length) return;
+    cur.updatedAt = new Date();
+    issueLog_(is.id, cur.level, u.name, 'Sửa', changes.join('; '));
   });
 }
 

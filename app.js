@@ -1213,6 +1213,7 @@
       const actions = [];
       if (is.can.escalate) actions.push(`<button class="btn btn-ghost" data-act="esc">${ic('up', 'icon-sm')} Chuyển cấp</button>`);
       if (is.can.close) actions.push(`<button class="btn btn-mint" data-act="close">${ic('check', 'icon-sm')} Đóng vấn đề</button>`);
+      if (is.can.edit) actions.push(`<button class="btn btn-ghost" data-act="edit">${ic('edit', 'icon-sm')} Sửa</button>`);
       if (is.can.delete) actions.push(`<button class="btn btn-ghost btn-danger" data-act="del">${ic('trash', 'icon-sm')} Xoá</button>`);
       sh.body.innerHTML = `
         <div class="card" style="padding:14px;margin-bottom:12px">
@@ -1265,6 +1266,7 @@
       buzz(8);
       if (a === 'esc') openEscalate(is, (name) => refresh('Đã chuyển cấp cho ' + name));
       if (a === 'close') openCloseIssue(is, () => refresh('Đã đóng vấn đề', 'party'));
+      if (a === 'edit') openIssueEdit(is, () => refresh('Đã lưu thay đổi'));
       if (a === 'del') openDeleteIssue(is, () => {
         sh.close();
         toast('Đã xoá ' + is.id);
@@ -1478,6 +1480,78 @@
         await api('issueEscalate', { id: is.id, to, reason: r, deadline: new Date($('#ed', sh.el).value).toISOString() });
         sh.close();
         done((opts.find((u) => u.username === to) || {}).name || '');
+      } catch (x) { busy(btn, false); err.textContent = x.message; }
+    };
+  }
+  // sửa vấn đề: người tạo, Admin, KAM
+  async function openIssueEdit(is, done) {
+    const users = await getUsers().catch(() => []);
+    const types = S.boot.issueTypes;
+    const open = isOpenIssue(is);
+    let type = is.type;
+    let skus = (is.skus && is.skus.length ? is.skus : (is.sku ? [{ id: is.sku, name: is.skuName }] : [])).map((x) => ({ id: x.id, name: x.name }));
+    let keep = (is.photos || []).slice();
+    let skuList = [];
+    const store = storeByCode(is.code);
+    const asgOpts = (store ? chainFor(store, users) : []).slice();
+    const cur = users.find((u) => same(u.name, is.assignee));
+    if (cur && !asgOpts.some((u) => u.username === cur.username)) asgOpts.unshift(cur);
+    users.forEach((u) => { if (!asgOpts.some((x) => x.username === u.username)) asgOpts.push(u); });
+    const sh = openSheet({
+      title: 'Sửa vấn đề', sub: `${esc(is.id)} · ${esc(is.store)}`, wide: true,
+      body: `<form id="ief" novalidate>
+        <div class="field"><span>Loại vấn đề</span><div class="radio-row" id="etypes">${types.map((t) => `<button type="button" class="chip ${t === type ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
+        <label class="field"><span>Tên vấn đề</span><input class="input" name="title" value="${esc(is.title)}"></label>
+        <div class="field"><span>Sản phẩm liên quan</span><button type="button" class="input" id="pickSku" style="text-align:left;display:flex;align-items:center;gap:8px"></button><div class="sku-chips" id="skuChips"></div></div>
+        <label class="field"><span>Chi tiết</span><textarea class="input" name="detail">${esc(is.detail || '')}</textarea></label>
+        <div class="field"><span>Hình ảnh hiện có</span><div class="thumbs" id="keepPh"></div></div>
+        <div class="field"><span>Thêm ảnh</span><div id="addPh"></div></div>
+        <label class="field"><span>Người phụ trách</span><select class="input" name="assignee">${asgOpts.map((u) => `<option value="${esc(u.username)}" ${same(u.name, is.assignee) ? 'selected' : ''}>${esc(u.name)} · ${esc(u.roleLabel)}</option>`).join('')}</select></label>
+        ${open ? `<label class="field"><span>Thời hạn cấp hiện tại (cấp ${is.level})</span><input class="input" type="datetime-local" name="deadline" value="${is.deadline ? localInput(new Date(is.deadline)) : ''}"></label>` : ''}
+        <div class="form-error"></div></form>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="eSave">${ic('check', 'icon-sm')} Lưu thay đổi</button>`
+    });
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    const f = $('#ief', sh.el);
+    $$('#etypes .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); type = b.dataset.t; $$('#etypes .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); }));
+    const drawSkus = () => {
+      $('#pickSku', sh.el).innerHTML = skus.length ? `${ic('check', 'icon-sm')} Đã chọn ${skus.length} sản phẩm` : '<span style="color:var(--muted)">Chọn sản phẩm</span>';
+      $('#skuChips', sh.el).innerHTML = skus.map((x) => `<span class="chip on sku-chip">${esc(x.id)} · ${esc(x.name)}<button type="button" data-rm="${esc(x.id)}" aria-label="Bỏ">${ic('x', 'icon-xs')}</button></span>`).join('');
+      $$('#skuChips [data-rm]', sh.el).forEach((b) => (b.onclick = () => { skus = skus.filter((x) => x.id !== b.dataset.rm); drawSkus(); }));
+    };
+    const drawKeep = () => {
+      $('#keepPh', sh.el).innerHTML = keep.length ? keep.map((p) => `<span class="ph-keep"><img src="${imgUrl(p, 200)}" alt="Ảnh vấn đề"><button type="button" data-rmp="${esc(p)}" aria-label="Bỏ ảnh">${ic('x', 'icon-xs')}</button></span>`).join('') : '<span style="color:var(--muted);font-size:13px">Không có ảnh</span>';
+      $$('[data-rmp]', sh.el).forEach((b) => (b.onclick = () => { keep = keep.filter((x) => x !== b.dataset.rmp); drawKeep(); }));
+    };
+    drawSkus(); drawKeep();
+    const add = photoPicker($('#addPh', sh.el), 6);
+    (async () => {
+      try {
+        const d = S.details[is.code] || await api('storeDetail', { code: is.code });
+        S.details[is.code] = d;
+        skuList = (d.assortment || []).map((x) => (x.sub ? x : Object.assign({}, x, { brand: classify(x.name)[0], sub: classify(x.name)[1] })));
+      } catch (e) {}
+    })();
+    $('#pickSku', sh.el).onclick = () => {
+      if (!skuList.length) { toast('Chưa tải được assortment của cửa hàng', 'info'); return; }
+      pickSkus(skuList, skus.map((x) => x.id), (sel) => {
+        const old = new Map(skus.map((x) => [x.id, x]));
+        skus = sel.map((id) => { const x = skuList.find((y) => y.id === id) || old.get(id); return { id, name: x ? x.name : '' }; });
+        drawSkus();
+      });
+    };
+    $('#eSave', sh.el).onclick = async (e) => {
+      const btn = e.currentTarget, err = $('.form-error', sh.el);
+      err.textContent = '';
+      if (!f.title.value.trim()) { err.textContent = 'Nhập tên vấn đề'; f.title.focus(); return; }
+      busy(btn, true, add.files.length ? 'Đang tải ảnh…' : 'Đang lưu…');
+      try {
+        const newIds = await add.upload('issue');
+        const body = { id: is.id, type, title: f.title.value.trim(), detail: f.detail.value.trim(), skus, photos: keep.concat(newIds), assignee: f.assignee.value };
+        if (open && f.deadline && f.deadline.value) body.deadline = new Date(f.deadline.value).toISOString();
+        await api('issueEdit', body);
+        sh.close();
+        done();
       } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
   }

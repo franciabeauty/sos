@@ -84,7 +84,7 @@
       level: cur.level, assignee: cur.assignee, holder, deadline: cur.deadline, status: open ? (overdue ? 'Trễ hạn' : 'Mở') : 'Đóng', closedAt: cur.closedAt || '',
       overdue, skus: is.skus || (is.sku ? [{ id: is.sku, name: is.skuName }] : []),
       levels: is.levels.map((L) => Object.assign({ evidence: [], escBy: '', escReason: '', escTo: '', note: '', closedAt: '' }, L)),
-      can: { escalate: open && meHolder && opts.length > 0, close: open && (same(cur.assignee, me.name) || is.levels.some((L) => same(L.escTo, me.name))), follow: true, comment: true, delete: same(is.creator, me.name) },
+      can: { escalate: open && meHolder && opts.length > 0, close: open && (same(cur.assignee, me.name) || is.levels.some((L) => same(L.escTo, me.name))), follow: true, comment: true, delete: same(is.creator, me.name), edit: same(is.creator, me.name) || GROUP[me.role] === 'full' },
       escalateOptions: meHolder ? opts.map((u) => ({ username: u.username, name: u.name, roleLabel: LABEL[u.role] })) : []
     });
   };
@@ -163,6 +163,14 @@
       if (!is) return no('Không tìm thấy vấn đề');
       const cur = is.levels[is.levels.length - 1];
       const log = (action, content) => is.logs.push({ at: new Date().toISOString(), level: cur.level, who: me.name, action, content });
+      if (a === 'issueEdit') {
+        if (!(same(is.creator, me.name) || GROUP[me.role] === 'full')) return no('Chỉ người tạo, Admin hoặc KAM được sửa vấn đề');
+        if (!b.title) return no('Nhập tên vấn đề');
+        Object.assign(is, { type: b.type, title: b.title, detail: b.detail, skus: b.skus || [], photos: b.photos || is.photos });
+        if (b.assignee) { const u = USERS.find((x) => x.username === b.assignee); if (u) is.levels.forEach((L) => (L.assignee = u.name)); }
+        if (b.deadline) is.levels[is.levels.length - 1].deadline = b.deadline;
+        return ok(out(is));
+      }
       if (a === 'issueDelete') {
         if (!same(is.creator, me.name)) return no('Chỉ người tạo mới xoá được vấn đề');
         if (!b.reason) return no('Chọn hoặc nhập lý do xoá');

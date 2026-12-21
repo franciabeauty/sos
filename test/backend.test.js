@@ -201,6 +201,26 @@ ok(String(rep[1][11]).includes('drive.google.com/file/d/' + ph.fileId), 'photo l
 freshMemo();
 ok(must(call('bootstrap', {}, tMy), 'my b').badge.myOpen === 1, 'badge counts assignee');
 
+console.log('— edit');
+{
+  const is4 = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Ban đầu', skus: [{ id: 'P1', name: 'A' }] }, tMai), 'create is4');
+  ok(is4.can.edit === true, 'creator can edit');
+  ok(must(call('issueGet', { id: is4.id }, tHao), 'h').can.edit === false, 'SR (not creator) cannot edit');
+  ok(must(call('issueGet', { id: is4.id }, tMinh), 'k').can.edit === true, 'KAM can edit');
+  bad(call('issueEdit', { id: is4.id, title: 'x' }, tHao), 'SR edit blocked', 'Chỉ người tạo');
+  bad(call('issueEdit', { id: is4.id, title: '' }, tMai), 'empty title rejected', 'tên');
+  let e = must(call('issueEdit', { id: is4.id, type: 'Khác', title: 'Đã sửa', detail: 'chi tiết mới', skus: [{ id: 'P2', name: 'B' }, { id: 'P3', name: 'C' }], assignee: 'ss1.1' }, tMai), 'creator edits');
+  ok(e.type === 'Khác' && e.title === 'Đã sửa' && e.skus.length === 2 && e.assignee === 'Trần Thị Mai', 'edit applied');
+  must(call('issueEscalate', { id: is4.id, reason: 'lên KAM', to: 'kam1' }, tMai), 'escalate is4');
+  e = must(call('issueEdit', { id: is4.id, title: 'Sửa sau chuyển cấp', deadline: new Date(Date.now() + 864e5).toISOString() }, tMinh), 'KAM edits after escalation');
+  ok(e.title === 'Sửa sau chuyển cấp' && e.levels.length === 2 && e.level === 2, 'edit keeps levels');
+  const lvRows = M.BOOKS.SM.getSheetByName('Issue_Levels').data.filter(r => r[0] === is4.id);
+  ok(lvRows.length === 2 && lvRows.every(r => r[3] === 'Sửa sau chuyển cấp'), 'title updated on every level row');
+  ok(must(call('issueGet', { id: is4.id }, tMai), 'g').logs.some(l => l.action === 'Sửa'), 'edit logged');
+  bad(call('issueEdit', { id: is4.id, assignee: 'admin' }, tMinh), 'cannot assign admin', 'Admin');
+  must(call('issueDelete', { id: is4.id, reason: 'Tạo trùng' }, tMai), 'cleanup is4');
+}
+
 console.log('— delete & SR scope');
 const is3 = must(call('issueCreate', { code: 'S003', type: 'Khác', title: 'Tạo nhầm', assignee: 'ss1.2' }, tLan), 'Lan creates is3');
 ok(must(call('issues', {}, tMy), 'my').some(x => x.id === is3.id), 'SR My sees is3 on own store (not assignee)');
@@ -210,7 +230,7 @@ bad(call('issueDelete', { id: is3.id }, tLan), 'reason required', 'lý do');
 must(call('issueDelete', { id: is3.id, reason: 'Tạo trùng' }, tLan), 'creator deletes');
 ok(!IT.data.some(r => r[0] === is3.id) && !LV.data.some(r => r[0] === is3.id), 'removed from tracker and levels');
 const DEL = M.BOOKS.SM.getSheetByName('Issue_Deleted');
-ok(DEL && DEL.data[1][0] === is3.id && DEL.data[1][DEL.data[0].length - 1] === 'Tạo trùng', 'archived with reason');
+ok(DEL && DEL.data.some(r => r[0] === is3.id && r[DEL.data[0].length - 1] === 'Tạo trùng'), 'archived with reason');
 ok(LV.data.filter(r => r[0]).length === 6 && IT.data.filter(r => r[0]).length === 3, 'other issues kept');
 bad(call('issueGet', { id: is3.id }, tLan), 'deleted issue gone', 'Không tìm thấy');
 
