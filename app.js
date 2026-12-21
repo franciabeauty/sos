@@ -1628,14 +1628,20 @@
     };
   }
   function exportStores(list) { saveXlsx([['Cửa hàng', list.map(storeRow)]], 'SOS_CuaHang'); }
+  // 1 dòng / vấn đề: lấy cấp hiện tại, lịch sử chuyển cấp gom vào 1 ô
   function exportIssues(list) {
-    const rows = [];
-    list.forEach((is) => is.levels.forEach((L) => rows.push({
-      'Mã issue': is.id, 'Cấp': L.level, 'Thời gian tạo': fmtDT(L.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
-      'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
-      'Chi tiết': is.detail, 'Người phụ trách': L.assignee, 'Chuyển cấp đến': L.escTo || '', 'Thời hạn': fmtDT(L.deadline), 'Trạng thái': is.status === 'Đóng' ? 'Đóng' : L === is.levels[is.levels.length - 1] ? (is.overdue ? 'Trễ hạn' : 'Mở') : 'Đã chuyển cấp',
-      'Thời gian đóng': fmtDT(L.closedAt), 'Người tạo': is.creator, 'Người chuyển cấp': L.escBy, 'Lý do chuyển cấp': L.escReason, 'Người được thông báo': is.followers.join(', ')
-    })));
+    const rows = list.map((is) => {
+      const first = is.levels[0], cur = is.levels[is.levels.length - 1];
+      const hist = is.levels.slice(1).map((L) => `Cấp ${L.level} · ${fmtDT(L.created)} · ${L.escBy || ''} → ${L.escTo || ''}${L.escReason ? ': ' + L.escReason : ''}`).join('\n');
+      return {
+        'Mã issue': is.id, 'Thời gian tạo': fmtDT(first.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
+        'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
+        'Chi tiết': is.detail, 'Người tạo': is.creator, 'Người phụ trách': is.assignee || first.assignee,
+        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline),
+        'Trạng thái': is.status, 'Thời gian đóng': fmtDT(cur.closedAt),
+        'Số lần chuyển cấp': is.levels.length - 1, 'Lịch sử chuyển cấp': hist, 'Người được thông báo': is.followers.join(', ')
+      };
+    });
     saveXlsx([['Vấn đề', rows]], 'SOS_VanDe');
   }
   function exportProgress(kind, level1, app, doneFn, childKey) {
