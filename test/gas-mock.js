@@ -63,6 +63,7 @@ class Sheet {
   appendRow(row) { const r = this.getLastRow() + 1; this.ensure(r, row.length); row.forEach((v, i) => { this.data[r - 1][i] = (typeof v === 'string' && v.startsWith("'")) ? v.slice(1) : v; }); }
   setRowHeight() {}
   setFrozenRows() {}
+  hideSheet() { this.hidden = true; }
 }
 class Range {
   constructor(sh, r, c, nr, nc) { this.sh = sh; this.r = r; this.c = c; this.nr = nr; this.nc = nc; }

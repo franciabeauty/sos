@@ -16,7 +16,7 @@ var DEFAULT_DEADLINE_DAYS = 3;
 var CHUNK_BYTES = 8 * 1024 * 1024;
 
 var SH = {
-  STORES: 'Store list', ISSUES: 'Issue tracker', CONFIG: 'Config',
+  STORES: 'Store list', ISSUES: 'Issue tracker', ISSUE_LEVELS: 'Issue_Levels', CONFIG: 'Config',
   CONTACT_LOG: 'Contact_Log', ISSUE_LOG: 'Issue_Log', APP_LOG: 'App_Log',
   USERS: 'Trang tính1',
   ASSORT: 'ASSORTMENT', CTKM: 'CTKM', POG: 'POG', MAP_CHUOI: 'MAP_CHUOI'
@@ -193,10 +193,13 @@ function parseDate_(v) {
   var d = new Date(v);
   return isNaN(d) ? null : d;
 }
+var LOCK_HELD_ = false;
 function withLock_(fn) {
+  if (LOCK_HELD_) return fn();                             // đã giữ khoá trong lượt chạy này
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  LOCK_HELD_ = true;
+  try { return fn(); } finally { LOCK_HELD_ = false; lock.releaseLock(); }
 }
 function todayInfo_(now) {
   now = now || new Date();
@@ -1028,8 +1031,75 @@ function sortLevels_(levels) {
     return a.level - b.level;                      // cấp 1 ở trên
   });
 }
-function loadIssueLevels_() {
+/*
+ * Lưu trữ: sheet ẩn Issue_Levels giữ mỗi cấp 1 dòng (dữ liệu gốc).
+ * Issue tracker là báo cáo: mỗi vấn đề 1 dòng, ghi lại toàn bộ mỗi khi có thay đổi.
+ * Lần đầu chạy: chép nguyên Issue tracker cũ (nhiều dòng/vấn đề) sang Issue_Levels rồi viết lại báo cáo.
+ */
+var HISTORY_COL = 'Lịch sử chuyển cấp';
+function levelsSheet_() {
+  if (MEMO_.levelsSheet) return MEMO_.levelsSheet;
+  var book = book_('STORE_MASTER');
+  var sh = book.getSheetByName(SH.ISSUE_LEVELS);
+  if (!sh) {
+    withLock_(function () {
+      sh = book.getSheetByName(SH.ISSUE_LEVELS);
+      if (sh) return;
+      var src = issueSheet_();
+      var head = src.sh.getRange(1, 1, 1, src.width).getDisplayValues()[0];
+      var keep = head.map(function (h, i) { return h === HISTORY_COL ? -1 : i; }).filter(function (i) { return i >= 0; });
+      var last = src.sh.getLastRow();
+      var body = last >= 2 ? src.sh.getRange(2, 1, last - 1, src.width).getValues() : [];
+      sh = book.insertSheet(SH.ISSUE_LEVELS);
+      var rows = [keep.map(function (i) { return head[i]; })].concat(body.map(function (r) { return keep.map(function (i) { return r[i]; }); }));
+      sh.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+      sh.setFrozenRows(1);
+      var H = headerMap_(rows[0]);
+      [IC.created, IC.deadline, IC.closedAt, IC.updatedAt].forEach(function (h) {
+        if (H[h] !== undefined) sh.getRange(2, H[h] + 1, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('dd/MM/yyyy HH:mm');
+      });
+      try { sh.hideSheet(); } catch (e) {}
+      var lv = [];
+      for (var i = 1; i < rows.length; i++) { var L = rowToLevel_(rows[i], H, i + 1); if (L.id) lv.push(L); }
+      writeTrackerReport_(sortLevels_(lv));
+    });
+  }
+  var w = sh.getLastColumn();
+  MEMO_.levelsSheet = { sh: sh, H: headerMap_(sh.getRange(1, 1, 1, w).getDisplayValues()[0]), width: w };
+  return MEMO_.levelsSheet;
+}
+// Issue tracker: 1 dòng / vấn đề — thông tin gốc ở cấp 1, tình trạng theo cấp hiện tại
+function writeTrackerReport_(sorted) {
   var t = issueSheet_();
+  if (t.H[HISTORY_COL] === undefined) {
+    t.sh.getRange(1, t.width + 1).setValue(HISTORY_COL);
+    t = issueSheet_();
+  }
+  var now = Date.now();
+  var rows = groupIssues_(sorted).map(function (is) {
+    var first = is.levels[0], cur = is.current;
+    var R = JSON.parse(JSON.stringify(first));
+    ['created', 'deadline', 'closedAt', 'updatedAt'].forEach(function (k) { R[k] = first[k]; });
+    var fol = [];
+    is.levels.forEach(function (L) { (L.followers || []).forEach(function (f) { if (fol.indexOf(f) < 0) fol.push(f); }); });
+    R.followers = fol;
+    R.deadline = cur.deadline; R.closedAt = cur.closedAt; R.updatedAt = cur.updatedAt || first.updatedAt;
+    R.evidence = cur.evidence; R.level = cur.level; R.note = cur.note;
+    R.escBy = cur.level > 1 ? cur.escBy : ''; R.escReason = cur.level > 1 ? cur.escReason : ''; R.escTo = cur.level > 1 ? cur.escTo : '';
+    R.escalated = cur.level > 1 ? 'Có (' + (cur.level - 1) + ' lần)' : '';
+    R.status = cur.status === ST.CLOSED ? ST.CLOSED : (cur.deadline && cur.deadline.getTime() < now ? ST.LATE : ST.OPEN);
+    var row = levelToRow_(R, t.H, t.width);
+    row[t.H[HISTORY_COL]] = is.levels.slice(1).map(function (L) {
+      return 'Cấp ' + L.level + ' · ' + fmt_(L.created, 'dd/MM HH:mm') + ' · ' + (L.escBy || '') + ' → ' + (L.escTo || '') + (L.escReason ? ': ' + L.escReason : '');
+    }).join('\n');
+    return row;
+  });
+  var last = t.sh.getLastRow();
+  if (last >= 2) t.sh.getRange(2, 1, last - 1, t.width).clearContent();
+  if (rows.length) t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
+}
+function loadIssueLevels_() {
+  var t = levelsSheet_();
   var last = t.sh.getLastRow();
   if (last < 2) return { t: t, levels: [] };
   var v = t.sh.getRange(2, 1, last - 1, t.width).getValues();
@@ -1047,7 +1117,7 @@ function saveIssueLevels_(t, levels) {
   var sorted = sortLevels_(levels);
   var last = t.sh.getLastRow();
   if (last >= 2) t.sh.getRange(2, 1, last - 1, t.width).clearContent();
-  if (!sorted.length) return;
+  if (!sorted.length) { writeTrackerReport_(sorted); return; }
   var latest = {};
   sorted.forEach(function (L) { if (!latest[L.id] || L.level > latest[L.id].level) latest[L.id] = L; });
   var now = Date.now();
@@ -1061,6 +1131,7 @@ function saveIssueLevels_(t, levels) {
     return levelToRow_(out, t.H, t.width);
   });
   t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
+  writeTrackerReport_(sorted);
 }
 function issueLog_(id, level, who, action, content) {
   sheet_('STORE_MASTER', SH.ISSUE_LOG).appendRow([new Date(), id, level, who, action, String(content || '').slice(0, 2000)]);
@@ -1432,4 +1503,16 @@ function setup() {
   out.push('Stores: ' + readStores_().length + ' | POG rows: ' + Object.keys(readPog_()).length + ' | Users: ' + usersCached_().length);
   Logger.log(out.join('\n'));
   return out.join('\n');
+}
+
+/** Chạy tay trong trình chỉnh sửa: viết lại sheet Issue tracker (1 dòng / vấn đề) từ Issue_Levels. */
+function rebuildIssueReport() {
+  MEMO_ = {};
+  return withLock_(function () {
+    var d = loadIssueLevels_();
+    writeTrackerReport_(sortLevels_(d.levels));
+    var n = groupIssues_(d.levels).length;
+    Logger.log('Issue tracker: ' + n + ' vấn đề, Issue_Levels: ' + d.levels.length + ' dòng');
+    return n;
+  });
 }

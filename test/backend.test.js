@@ -140,7 +140,7 @@ ok(must(call('me', {}, tHao), 'me').can.createIssue === false && must(call('me',
 const ph = must(call('uploadFile', { purpose: 'issue', name: 'x.jpg', mime: 'image/jpeg', data: img }, tHao), 'issue photo');
 let is1 = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Hết Bigen 4', followers: ['fin', 'admin'], photos: [ph.fileId], skus: [{ id: 'P1', name: 'Bigen Speedy 4' }, { id: 'P2', name: 'Bigen Speedy 5' }] }, tMai), 'SS creates issue');
 ok(is1.skus.length === 2 && is1.skus[1].id === 'P2' && is1.skus[1].name === 'Bigen Speedy 5', 'multi sku returned');
-ok(M.BOOKS.SM.getSheetByName('Issue tracker').data[1][6] === 'P1\nP2', 'multi sku stored one per line');
+ok(M.BOOKS.SM.getSheetByName('Issue tracker').data[1][6] === 'P1\nP2' && M.BOOKS.SM.getSheetByName('Issue_Levels').data[1][6] === 'P1\nP2', 'multi sku stored one per line');
 ok(must(call('issueGet', { id: is1.id }, tHao), 'SR store sees').id === is1.id, 'SR sees issue of own store without being creator');
 ok(!is1.can.delete === false, 'creator can delete');
 ok(is1.assignee === 'Nguyễn Văn Hào' && is1.level === 1 && is1.status === 'Mở' && is1.holder === 'Nguyễn Văn Hào', 'default assignee = SR, status Mở');
@@ -186,11 +186,18 @@ ok(g.logs.length >= 6 && g.logs.some(l => l.action === 'Bình luận'), 'logs: '
 const is2 = must(call('issueCreate', { code: 'S003', type: 'Sai giá/CTKM', title: 'Sai giá', assignee: 'phan_ha_my', deadline: new Date(Date.now() - 3600e3).toISOString() }, tLan), 'SS Lan creates overdue issue');
 ok(is2.status === 'Trễ hạn' && is2.overdue, 'overdue shows Trễ hạn');
 const IT = M.BOOKS.SM.getSheetByName('Issue tracker');
-const order = IT.data.slice(1).filter(r => r[0]).map(r => r[0] + '#' + r[17]);
-ok(order.join() === [is2.id + '#1', is1.id + '#1', is1.id + '#2', is1.id + '#3', is1.id + '#4'].join(), 'sheet order: ' + order.join());
-ok(IT.data[1][14] === 'Trễ hạn', 'sheet writes Trễ hạn on overdue latest row');
-ok(IT.data[2][13] === 'Có' && IT.data[2][9] === 'Nguyễn Văn Hào' && IT.data[3][26] === 'Trần Thị Mai', 'escalated row flagged, assignee kept, escTo column');
-ok(String(IT.data[2][11]).includes('drive.google.com/file/d/' + ph.fileId), 'photo link stored');
+const LV = M.BOOKS.SM.getSheetByName('Issue_Levels');
+ok(LV && LV.hidden, 'levels storage sheet exists and is hidden');
+const order = LV.data.slice(1).filter(r => r[0]).map(r => r[0] + '#' + r[17]);
+ok(order.join() === [is2.id + '#1', is1.id + '#1', is1.id + '#2', is1.id + '#3', is1.id + '#4'].join(), 'levels order: ' + order.join());
+ok(LV.data[1][14] === 'Trễ hạn', 'levels: Trễ hạn on overdue latest row');
+ok(LV.data[2][13] === 'Có' && LV.data[2][9] === 'Nguyễn Văn Hào' && LV.data[3][26] === 'Trần Thị Mai', 'levels: escalated row flagged, assignee kept, escTo');
+const rep = IT.data.slice(1).filter(r => r[0]);
+const hc = IT.data[0].indexOf('Lịch sử chuyển cấp');
+ok(rep.length === 2 && rep[0][0] === is2.id && rep[1][0] === is1.id, 'tracker report: 1 row per issue, newest first');
+ok(rep[1][17] === 4 && rep[1][14] === 'Đóng' && rep[1][9] === 'Nguyễn Văn Hào' && rep[1][13] === 'Có (3 lần)' && rep[0][14] === 'Trễ hạn', 'report row: current level, status, assignee kept');
+ok(hc > 0 && rep[1][hc].split('\n').length === 3 && rep[1][hc].startsWith('Cấp 2 ·') && rep[0][hc] === '', 'history column');
+ok(String(rep[1][11]).includes('drive.google.com/file/d/' + ph.fileId), 'photo link stored');
 freshMemo();
 ok(must(call('bootstrap', {}, tMy), 'my b').badge.myOpen === 1, 'badge counts assignee');
 
@@ -201,10 +208,10 @@ ok(!must(call('issues', {}, tHao), 'hao').some(x => x.id === is3.id), 'SR Hao do
 bad(call('issueDelete', { id: is3.id, reason: 'Tạo trùng' }, tMy), 'non-creator cannot delete', 'người tạo');
 bad(call('issueDelete', { id: is3.id }, tLan), 'reason required', 'lý do');
 must(call('issueDelete', { id: is3.id, reason: 'Tạo trùng' }, tLan), 'creator deletes');
-ok(!IT.data.some(r => r[0] === is3.id), 'removed from tracker');
+ok(!IT.data.some(r => r[0] === is3.id) && !LV.data.some(r => r[0] === is3.id), 'removed from tracker and levels');
 const DEL = M.BOOKS.SM.getSheetByName('Issue_Deleted');
 ok(DEL && DEL.data[1][0] === is3.id && DEL.data[1][DEL.data[0].length - 1] === 'Tạo trùng', 'archived with reason');
-ok(IT.data.filter(r => r[0]).length === 6, 'other issues kept');
+ok(LV.data.filter(r => r[0]).length === 6 && IT.data.filter(r => r[0]).length === 3, 'other issues kept');
 bad(call('issueGet', { id: is3.id }, tLan), 'deleted issue gone', 'Không tìm thấy');
 
 console.log('— admin');
@@ -214,6 +221,20 @@ bad(call('bootstrap', {}, tMy), 'old token invalid after reset');
 const relog = must(call('login', { username: 'phan_ha_my', password: reset.tempPassword }), 'login with temp');
 ok(relog.user.mustChange, 'temp forces change');
 ok(must(call('adminUsers', {}, tAdmin), 'list').length === 10, 'admin user list');
+
+console.log('— migration from old multi-row tracker');
+{
+  const SM = M.BOOKS.SM;
+  const lvRows = SM.getSheetByName('Issue_Levels').data.map(r => r.slice());
+  const oldTracker = new M.Sheet('Issue tracker', lvRows);          // định dạng cũ: mỗi cấp 1 dòng, chưa có cột lịch sử
+  SM.sheets['Issue tracker'] = oldTracker; delete SM.sheets['Issue_Levels'];
+  freshMemo();
+  const list = must(call('issues', {}, tMinh), 'issues after migration');
+  const LV2 = SM.getSheetByName('Issue_Levels');
+  ok(LV2 && LV2.data.slice(1).filter(r => r[0]).length === lvRows.slice(1).filter(r => r[0]).length, 'all level rows copied to Issue_Levels');
+  ok(oldTracker.data.slice(1).filter(r => r[0]).length === new Set(lvRows.slice(1).filter(r => r[0]).map(r => r[0])).size, 'tracker rewritten 1 row per issue');
+  ok(list.length >= 1 && list.some(x => x.levels.length === 4), 'issues still have full level history');
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
