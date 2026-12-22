@@ -102,18 +102,19 @@ const PropertiesService = { getScriptProperties: () => props };
 const LockService = { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) };
 
 let fileSeq = 0;
-class DFile { constructor(blob, parent) { this.id = 'FILE' + String(++fileSeq).padStart(22, '0'); this.blob = blob; this.parent = parent; this.desc = ''; this.created = new Date(); } getId() { return this.id; } getName() { return this.blob.name; } setDescription(d) { this.desc = d; return this; } getDescription() { return this.desc; } getDateCreated() { return this.created; } }
+class DFile { constructor(blob, parent) { this.id = 'FILE' + String(++fileSeq).padStart(22, '0'); this.blob = blob; this.parent = parent; this.desc = ''; this.created = new Date(); } getId() { return this.id; } getName() { return this.blob.name; } setDescription(d) { this.desc = d; return this; } getDescription() { return this.desc; } getDateCreated() { return this.created; } setTrashed(t) { this.trashed = t; return this; } }
 class DFolder {
   constructor(name, id) { this.name = name; this.id = id || ('FOLD' + String(++fileSeq).padStart(22, '0')); this.folders = []; this.files = []; DRIVE[this.id] = this; }
   getId() { return this.id; } getName() { return this.name; } getUrl() { return 'https://drive.google.com/drive/folders/' + this.id; }
   getFolders() { const a = this.folders.slice(); return { hasNext: () => a.length > 0, next: () => a.shift() }; }
   getFiles() { const a = this.files.slice(); return { hasNext: () => a.length > 0, next: () => a.shift() }; }
   createFolder(n) { const f = new DFolder(n); this.folders.push(f); return f; }
-  createFile(blob) { const f = new DFile(blob, this); this.files.push(f); DRIVE[f.id] = f; return f; }
+  createFile(blob) { const f = new DFile(blob, this); this.files.push(f); DRIVE[f.id] = f; ALLFILES[f.id] = f; return f; }
   setSharing() { this.shared = true; return this; }
 }
 const DRIVE = {};
-const DriveApp = { getFolderById: (id) => { if (!DRIVE[id]) throw new Error('no folder'); return DRIVE[id]; }, createFolder: (n) => new DFolder(n), Access: { ANYONE_WITH_LINK: 'A' }, Permission: { VIEW: 'V' } };
+const ALLFILES = {};
+const DriveApp = { getFileById: (id) => { if (!ALLFILES[id]) throw new Error('no file'); return ALLFILES[id]; }, getFolderById: (id) => { if (!DRIVE[id]) throw new Error('no folder'); return DRIVE[id]; }, createFolder: (n) => new DFolder(n), Access: { ANYONE_WITH_LINK: 'A' }, Permission: { VIEW: 'V' } };
 const ContentService = { createTextOutput: (s) => ({ s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } };
 const UrlFetchApp = { fetch: () => ({ getResponseCode: () => 200, getContentText: () => '{}', getAllHeaders: () => ({}) }) };
 const ScriptApp = { getOAuthToken: () => 'tok' };

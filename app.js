@@ -73,6 +73,15 @@
   }
   const chainAbbr = (c) => String(c || '?').replace(/[^A-Za-zÀ-ỹ0-9 ]/g, ' ').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() || '?';
   const personColor = (n) => chainColor('p:' + n);
+  // ảnh đại diện: ảnh nếu có, không thì chữ viết tắt
+  function avatarId(name) {
+    if (S.user && same(name, S.user.name) && S.user.avatar !== undefined) return S.user.avatar || '';
+    return ((S.boot && S.boot.avatars) || {})[name] || '';
+  }
+  function face(name) {
+    const id = avatarId(name);
+    return id ? `<img class="face" src="${String(id).startsWith('data:') ? id : imgUrl(id, 160)}" alt="" loading="lazy" onerror="this.remove()">${esc(initials(name))}` : esc(initials(name));
+  }
 
   function imgUrl(id, w = 600) {
     if (!id) return '';
@@ -453,7 +462,7 @@
         <header class="topbar glass">
           <div class="brand"><b>SOS</b><small>Zone 1 · ${esc(u.roleLabel || '')}</small></div>
           <button class="icon-btn" id="refreshBtn" aria-label="Làm mới dữ liệu">${ic('refresh')}</button>
-          <button class="avatar press" id="meBtn" aria-label="Tài khoản">${esc(initials(u.name))}</button>
+          <button class="avatar press" id="meBtn" aria-label="Tài khoản">${face(u.name)}</button>
         </header>
         <main class="main" id="view"></main>
         <nav class="tabbar glass" aria-label="Điều hướng">
@@ -526,7 +535,8 @@
     const u = S.user;
     const m = document.createElement('div');
     m.className = 'menu glass';
-    m.innerHTML = `<div class="me"><b>${esc(u.name)}</b><small>${esc(u.roleLabel)} · ${esc(u.username)}</small></div>
+    m.innerHTML = `<div class="me me-row"><span class="avatar me-face">${face(u.name)}</span><span><b>${esc(u.name)}</b><small>${esc(u.roleLabel)} · ${esc(u.username)}</small></span></div>
+      <button data-a="avatar">${ic('camera')} Ảnh đại diện</button>
       ${u.can.admin ? `<button data-a="admin">${ic('shield')} Quản lý tài khoản</button>` : ''}
       <button data-a="pw">${ic('lock')} Đổi mật khẩu</button>
       <button data-a="out">${ic('logout')} Đăng xuất</button>`;
@@ -537,8 +547,71 @@
       const a = e.target.closest('button'); if (!a) return;
       m.remove();
       if (a.dataset.a === 'pw') openChangePassword(false);
+      if (a.dataset.a === 'avatar') openAvatar();
       if (a.dataset.a === 'out') logout();
       if (a.dataset.a === 'admin') openAdmin();
+    };
+  }
+
+  // đổi ảnh đại diện: cắt vuông giữa ảnh, thu về 320px JPEG rồi mới gửi
+  function squareJpeg(file, size = 320) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const s = Math.min(img.naturalWidth, img.naturalHeight);
+        const c = document.createElement('canvas'); c.width = c.height = size;
+        const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+        g.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.86));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Không đọc được ảnh này, chọn ảnh JPG/PNG khác')); };
+      img.src = url;
+    });
+  }
+  function openAvatar() {
+    const u = S.user;
+    let dataUrl = '';
+    const sh = openSheet({
+      title: 'Ảnh đại diện', sub: esc(u.name),
+      body: `<div class="av-edit"><div class="av-big" id="avPrev">${face(u.name)}</div></div>
+        <div class="drop">
+          <label>${ic('camera')}<span>Chụp ảnh</span><input type="file" accept="image/*" capture="user"></label>
+          <label>${ic('image')}<span>Chọn từ máy</span><input type="file" accept="image/*"></label>
+        </div>
+        <p style="color:var(--muted);font-size:12.5px;margin:4px 2px 0;text-align:center">Ảnh được cắt vuông ở giữa. Mọi người trong team sẽ thấy ảnh này.</p>
+        <div class="form-error"></div>`,
+      foot: `${u.avatar ? `<button class="btn btn-ghost btn-danger" id="avDel">${ic('trash', 'icon-sm')} Xoá ảnh</button>` : `<button class="btn btn-ghost" data-close>Huỷ</button>`}<button class="btn btn-primary" id="avSave" disabled>${ic('check', 'icon-sm')} Lưu ảnh</button>`
+    });
+    const c = $('.sheet-foot [data-close]', sh.el); if (c) c.onclick = () => sh.close();
+    const err = $('.form-error', sh.el), save = $('#avSave', sh.el);
+    $$('.drop input', sh.el).forEach((inp) => (inp.onchange = async () => {
+      const f = inp.files[0]; inp.value = '';
+      if (!f) return;
+      err.textContent = '';
+      try {
+        dataUrl = await squareJpeg(f);
+        $('#avPrev', sh.el).innerHTML = `<img class="face" src="${dataUrl}" alt="Ảnh đại diện mới">`;
+        save.disabled = false; buzz(8);
+      } catch (x) { err.textContent = x.message; }
+    }));
+    const apply = (nu) => {
+      S.user = Object.assign({}, S.user, nu);
+      store.set(LS.user, JSON.stringify(S.user));
+      if (S.boot) { S.boot.avatars = S.boot.avatars || {}; if (nu.avatar) S.boot.avatars[S.user.name] = nu.avatar; else delete S.boot.avatars[S.user.name]; S.boot.user = S.user; store.set(LS.boot, JSON.stringify(S.boot)); }
+      const mb = $('#meBtn'); if (mb) mb.innerHTML = face(S.user.name);
+    };
+    save.onclick = async () => {
+      busy(save, true, 'Đang lưu…');
+      try {
+        const nu = await api('setAvatar', { data: dataUrl.split(',')[1], mime: 'image/jpeg' });
+        apply(nu); sh.close(); toast('Đã cập nhật ảnh đại diện');
+      } catch (x) { busy(save, false); err.textContent = x.message; }
+    };
+    const del = $('#avDel', sh.el);
+    if (del) del.onclick = async () => {
+      busy(del, true, 'Đang xoá…');
+      try { const nu = await api('setAvatar', { remove: true }); apply(nu); sh.close(); toast('Đã xoá ảnh đại diện'); } catch (x) { busy(del, false); err.textContent = x.message; }
     };
   }
 
@@ -1188,7 +1261,7 @@
       <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
       <div class="t">${esc(is.title)}</div>
       <div class="s">${esc(is.store)} · ${esc(is.chain)}</div>
-      <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${esc(initials(is.assignee))}</i>${esc(is.assignee)}</span>${is.level > 1 ? `<span class="who" title="Đang giữ ở cấp ${is.level}">${ic('up', 'icon-sm')}<i style="--wc:${personColor(issueHolder(is))}">${esc(initials(issueHolder(is)))}</i>${esc(firstName(issueHolder(is)))}</span>` : ''}
+      <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${face(is.assignee)}</i>${esc(is.assignee)}</span>${is.level > 1 ? `<span class="who" title="Đang giữ ở cấp ${is.level}">${ic('up', 'icon-sm')}<i style="--wc:${personColor(issueHolder(is))}">${esc(initials(issueHolder(is)))}</i>${esc(firstName(issueHolder(is)))}</span>` : ''}
         ${due.text ? `<span class="due ${due.cls}">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div></button>`;
   }
   function issueFilterPicker(key, label) {
@@ -1253,7 +1326,7 @@
         <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
         <div class="card steps" style="padding:14px">${lv}</div>
         <div class="section-t"><h4>Hoạt động</h4></div>
-        <div class="card" id="logBox" style="padding:4px 14px">${(is.logs || []).slice().reverse().map((l) => `<div class="log"><span class="who"><i style="--wc:${personColor(l.who)}">${esc(initials(l.who))}</i></span><div class="lb"><b>${esc(l.who)}</b> <small>${esc(l.action)} · ${fmtDT(l.at)}</small><p>${esc(l.content)}</p></div></div>`).join('') || '<div class="log">Chưa có hoạt động.</div>'}</div>`;
+        <div class="card" id="logBox" style="padding:4px 14px">${(is.logs || []).slice().reverse().map((l) => `<div class="log"><span class="who"><i style="--wc:${personColor(l.who)}">${face(l.who)}</i></span><div class="lb"><b>${esc(l.who)}</b> <small>${esc(l.action)} · ${fmtDT(l.at)}</small><p>${esc(l.content)}</p></div></div>`).join('') || '<div class="log">Chưa có hoạt động.</div>'}</div>`;
       sh.foot && sh.foot.remove();
       const foot = document.createElement('footer');
       foot.className = 'sheet-foot';
@@ -1273,7 +1346,7 @@
         const lb = $('#logBox', sh.body);
         const pend = document.createElement('div');
         pend.className = 'log pending';
-        pend.innerHTML = `<span class="who"><i style="--wc:${personColor(S.user.name)}">${esc(initials(S.user.name))}</i></span><div class="lb"><b>${esc(S.user.name)}</b> <small class="sending-tag"><span class="spin sm" aria-hidden="true"></span>Đang gửi…</small><p>${esc(t)}</p></div>`;
+        pend.innerHTML = `<span class="who"><i style="--wc:${personColor(S.user.name)}">${face(S.user.name)}</i></span><div class="lb"><b>${esc(S.user.name)}</b> <small class="sending-tag"><span class="spin sm" aria-hidden="true"></span>Đang gửi…</small><p>${esc(t)}</p></div>`;
         if (lb) { lb.prepend(pend); pend.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
         try {
           await api('issueComment', { id: is.id, text: t });
@@ -1783,7 +1856,7 @@
     const sh = openSheet({ title: 'Quản lý tài khoản', sub: 'Đặt lại mật khẩu khi nhân viên quên', body: '<div class="skel" style="height:300px"></div>', wide: true });
     try {
       const list = await api('adminUsers');
-      sh.body.innerHTML = `<div class="card">${list.map((u) => `<div class="urow"><span class="avatar" style="width:34px;height:34px;font-size:12px;background:${personColor(u.name)}">${esc(initials(u.name))}</span>
+      sh.body.innerHTML = `<div class="card">${list.map((u) => `<div class="urow"><span class="avatar" style="width:34px;height:34px;font-size:12px;background:${personColor(u.name)}">${face(u.name)}</span>
         <div class="grow"><b>${esc(u.name)}</b><small>${esc(u.username)} · ${esc(u.roleLabel)}${u.lastLogin ? ' · vào lần cuối ' + esc(u.lastLogin) : ' · chưa đăng nhập'}</small></div>
         ${!u.active ? '<span class="tag na">Đã khoá</span>' : u.mustChange ? '<span class="tag warn">Chờ đổi MK</span>' : ''}
         <button class="btn btn-ghost btn-sm" data-reset="${esc(u.username)}">Đặt lại</button></div>`).join('')}</div>`;

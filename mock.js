@@ -147,6 +147,7 @@
         if (b.note) p.note = b.note;
         return ok({ fileId: id, pog: JSON.parse(JSON.stringify(p)) });
       }
+      if (a === 'setAvatar') { me.avatar = b.remove ? '' : 'data:image/jpeg;base64,' + b.data; return ok(Object.assign(pub(me), { avatar: me.avatar })); }
       if (a === 'issues') return ok(ISSUES.filter(issueVisible).map(out).sort((x, y) => new Date(y.created) - new Date(x.created)));
       if (a === 'issueGet') { const is = ISSUES.find((x) => x.id === b.id); return is ? ok(out(is)) : no('Không tìm thấy'); }
       if (a === 'users') return ok(USERS.filter((u) => u.role !== 'admin' && !(me.role === 'sr' && u.role === 'sr' && u.username !== me.username)).map((u) => ({ username: u.username, name: u.name, role: u.role, roleLabel: LABEL[u.role] })));

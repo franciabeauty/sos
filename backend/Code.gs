@@ -67,6 +67,7 @@ var ROUTES = {
   ping:               { pub: true, fn: function () { return { time: new Date().toISOString() }; } },
   login:              { pub: true, fn: apiLogin_ },
   changePassword:     { fn: apiChangePassword_, mustOk: true },
+  setAvatar:          { fn: apiSetAvatar_ },
   me:                 { fn: function (ctx) { return publicUser_(ctx.user); }, mustOk: true },
   bootstrap:          { fn: apiBootstrap_ },
   refresh:            { fn: apiRefresh_ },
@@ -340,6 +341,7 @@ function readUsers_() {
       salt: str_(r[H['SALT']]),
       pv: Number(r[H['PV']] || 0),
       temp: str_(r[pwCol]),
+      avatar: H['AVATAR'] === undefined ? '' : str_(r[H['AVATAR']]),
       lastLogin: r[H['LAST_LOGIN']] instanceof Date ? fmt_(r[H['LAST_LOGIN']]) : str_(r[H['LAST_LOGIN']])
     });
   }
@@ -348,7 +350,7 @@ function readUsers_() {
 function usersCached_() {
   return cached_('users', function () {
     return readUsers_().list.map(function (u) {
-      return { username: u.username, role: u.role, group: u.group, name: u.name, active: u.active, mustChange: u.mustChange, pv: u.pv };
+      return { username: u.username, role: u.role, group: u.group, name: u.name, active: u.active, mustChange: u.mustChange, pv: u.pv, avatar: u.avatar };
     });
   }, 120);
 }
@@ -371,7 +373,7 @@ function canCreateIssue_(u) {
 function publicUser_(u) {
   return {
     username: u.username, name: u.name, role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role, group: u.group,
-    mustChange: !!u.mustChange,
+    mustChange: !!u.mustChange, avatar: u.avatar || '',
     can: {
       editAllStores: u.group === 'full',
       editOwnStores: u.group === 'full' || u.group === 'ss' || u.group === 'sr',
@@ -476,6 +478,52 @@ function apiAdminResetPassword_(ctx, req) {
   });
 }
 
+/* ============================== AVATAR ============================== */
+function avatarMap_() {
+  var m = {};
+  usersCached_().forEach(function (u) { if (u.active && u.avatar) m[u.name] = u.avatar; });
+  return m;
+}
+function avatarFolder_() {
+  var id = PropertiesService.getScriptProperties().getProperty('AVATAR_FOLDER');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) {}
+  }
+  var f = DriveApp.createFolder('SOS_Avatars');
+  f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  PropertiesService.getScriptProperties().setProperty('AVATAR_FOLDER', f.getId());
+  return f;
+}
+// Ảnh đại diện: app đã cắt vuông + thu nhỏ (~320px JPEG) trước khi gửi. req.remove = true để xoá ảnh.
+function apiSetAvatar_(ctx, req) {
+  var u = ctx.user;
+  var id = '';
+  if (!req.remove) {
+    if (!req.data) throw uerr_('Chưa chọn ảnh');
+    var bytes = Utilities.base64Decode(req.data);
+    if (bytes.length > 600 * 1024) throw uerr_('Ảnh quá lớn, chọn ảnh khác');
+    var mime = /^image\/(jpeg|png|webp)$/.test(req.mime) ? req.mime : 'image/jpeg';
+    var f = avatarFolder_().createFile(Utilities.newBlob(bytes, mime, 'avatar_' + u.username + '_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHHmmss') + '.jpg'));
+    f.setDescription('SOS avatar | ' + u.username + ' | ' + u.name);
+    id = f.getId();
+  }
+  return withLock_(function () {
+    var U = readUsers_();
+    if (U.H['AVATAR'] === undefined) {
+      U.sheet.getRange(1, U.sheet.getLastColumn() + 1).setValue('AVATAR');
+      U = readUsers_();
+    }
+    var me = findUser_(U.list, u.username);
+    if (!me) throw uerr_('Không tìm thấy tài khoản');
+    var old = me.avatar;
+    setUserCells_(U, me.row, { AVATAR: id });
+    if (old && old !== id) { try { DriveApp.getFileById(old).setTrashed(true); } catch (e) {} }
+    log_(u.username, 'avatar', id ? 'đổi ảnh đại diện' : 'xoá ảnh đại diện');
+    me.avatar = id;
+    return publicUser_(me);
+  });
+}
+
 function apiUsers_(ctx) {
   var me = ctx.user;
   return usersCached_().filter(function (u) {
@@ -483,7 +531,7 @@ function apiUsers_(ctx) {
     if (me.role === 'sr' && u.role === 'sr' && u.username !== me.username) return false; // SR không chọn SR khác
     return true;
   }).map(function (u) {
-    return { username: u.username, name: u.name, role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role };
+    return { username: u.username, name: u.name, role: u.role, roleLabel: ROLE_LABEL[u.role] || u.role, avatar: u.avatar || '' };
   });
 }
 
@@ -594,7 +642,7 @@ function apiBootstrap_(ctx) {
     user: publicUser_(u),
     today: todayInfo_(),
     stores: stores,
-    issueTypes: ISSUE_TYPES, deleteReasons: DELETE_REASONS,
+    issueTypes: ISSUE_TYPES, deleteReasons: DELETE_REASONS, avatars: avatarMap_(),
     contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Trưởng ca', 'Nhân viên', 'Khác'],
     refuseReasons: REFUSE_REASONS,
     badge: { myOpen: mine.length, myOverdue: mine.filter(function (is) { return is.overdue; }).length }

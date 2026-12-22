@@ -560,3 +560,12 @@ details.grp[open] .grp-body { animation: viewIn .3s var(--ease) both; }
 .log.pending { opacity: .65; }
 .log.pending .sending-tag { color: var(--iris); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+
+/* ảnh đại diện */
+.avatar, .who i { position: relative; overflow: hidden; }
+img.face { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; background: var(--wc, #037EF3); }
+.me-row { display: flex; align-items: center; gap: 10px; }
+.me-row > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.me-face { width: 44px; height: 44px; flex: none; font-size: 15px; }
+.av-edit { display: grid; place-items: center; padding: 6px 0 18px; }
+.av-big { position: relative; overflow: hidden; width: 128px; height: 128px; border-radius: 50%; display: grid; place-items: center; font-size: 40px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #037EF3, #7552CC); box-shadow: 0 10px 28px rgba(3, 126, 243, .28); }

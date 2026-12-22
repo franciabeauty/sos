@@ -201,6 +201,22 @@ ok(String(rep[1][11]).includes('drive.google.com/file/d/' + ph.fileId), 'photo l
 freshMemo();
 ok(must(call('bootstrap', {}, tMy), 'my b').badge.myOpen === 1, 'badge counts assignee');
 
+console.log('— avatar');
+{
+  const png = Buffer.from('fakejpegbytes').toString('base64');
+  const r1 = must(call('setAvatar', { data: png, mime: 'image/jpeg' }, tMai), 'set avatar');
+  ok(r1.avatar && r1.username === 'ss1.1', 'avatar id returned');
+  const U = M.BOOKS.US.getSheetByName('Trang tính1');
+  const ac = U.data[0].indexOf('AVATAR');
+  ok(ac > 0 && U.data.find(r => r[0] === 'ss1.1')[ac] === r1.avatar, 'AVATAR column written');
+  ok(must(call('bootstrap', {}, tHao), 'b').avatars['Trần Thị Mai'] === r1.avatar, 'bootstrap avatars map');
+  ok(must(call('me', {}, tMai), 'me').avatar === r1.avatar, 'me has avatar');
+  const r2 = must(call('setAvatar', { data: png, mime: 'image/jpeg' }, tMai), 'replace avatar');
+  ok(r2.avatar !== r1.avatar, 'new id on replace');
+  ok(must(call('setAvatar', { remove: true }, tMai), 'remove').avatar === '', 'removed');
+  bad(call('setAvatar', {}, tMai), 'no data rejected', 'Chưa chọn ảnh');
+}
+
 console.log('— comments in tracker');
 {
   const IT2 = M.BOOKS.SM.getSheetByName('Issue tracker');
