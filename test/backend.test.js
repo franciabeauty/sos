@@ -201,6 +201,16 @@ ok(String(rep[1][11]).includes('drive.google.com/file/d/' + ph.fileId), 'photo l
 freshMemo();
 ok(must(call('bootstrap', {}, tMy), 'my b').badge.myOpen === 1, 'badge counts assignee');
 
+console.log('— comments in tracker');
+{
+  const IT2 = M.BOOKS.SM.getSheetByName('Issue tracker');
+  must(call('issueComment', { id: is2.id, text: 'đã gọi CHT' }, tLan), 'c1');
+  must(call('issueComment', { id: is2.id, text: 'chờ PO' }, tLan), 'c2');
+  const ci = IT2.data[0].indexOf('Bình luận');
+  const row = IT2.data.find(r => r[0] === is2.id);
+  ok(ci > 0 && row[ci].split('\n').length >= 2 && row[ci].endsWith('Nguyễn Thị Xuân Lan: chờ PO'), 'comments column, oldest first: ' + (row && row[ci]));
+}
+
 console.log('— edit');
 {
   const is4 = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Ban đầu', skus: [{ id: 'P1', name: 'A' }] }, tMai), 'create is4');

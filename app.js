@@ -114,7 +114,8 @@
     play: 'M8 5.5v13l10-6.5z',
     history: 'M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8M12 8v4l3 2',
     edit: 'M4 20h4l10.5-10.5-4-4L4 16zM13 7l4 4',
-    trash: 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5'
+    trash: 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5',
+    send: 'M21 3L10.5 13.5M21 3l-6.5 18-4-7.5-7.5-4z'
   };
   const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
@@ -1256,7 +1257,7 @@
       sh.foot && sh.foot.remove();
       const foot = document.createElement('footer');
       foot.className = 'sheet-foot';
-      foot.innerHTML = `<div class="comment-box" style="flex:1"><textarea class="input" id="cmt" placeholder="Viết bình luận…" rows="1"></textarea><button class="icon-btn" id="cmtSend" aria-label="Gửi" style="background:var(--iris);color:#fff;border:0">${ic('chat')}</button></div>`;
+      foot.innerHTML = `<div class="comment-box" style="flex:1"><textarea class="input" id="cmt" placeholder="Viết bình luận…" rows="1"></textarea><button class="icon-btn send-btn" id="cmtSend" aria-label="Gửi bình luận">${ic('send')}</button></div>`;
       $('.sheet', sh.el).appendChild(foot);
       sh.foot = foot;
       $('#cmtSend', foot).onclick = async (e) => {

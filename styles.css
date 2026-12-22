@@ -543,3 +543,10 @@ details.grp[open] .grp-body { animation: viewIn .3s var(--ease) both; }
 .pog-up.has .drop { margin-bottom: 10px; }
 .pog-up .drop label { height: 76px; }
 .drop.locked { pointer-events: none; opacity: .5; }
+
+/* nút gửi bình luận: tròn đều, không bị co trong hàng flex */
+.comment-box .send-btn { flex: 0 0 46px; width: 46px; height: 46px; aspect-ratio: 1; padding: 0; background: var(--iris); color: #fff; border: 0; box-shadow: 0 6px 16px rgba(3, 126, 243, .3); }
+.comment-box .send-btn svg { width: 20px; height: 20px; transform: translateX(-1px); }
+.comment-box .send-btn:active { background: #026BD0; color: #fff; }
+.comment-box .send-btn:disabled { opacity: .6; }
+.comment-box textarea { resize: none; }

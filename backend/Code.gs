@@ -1038,6 +1038,7 @@ function sortLevels_(levels) {
  * Lần đầu chạy: chép nguyên Issue tracker cũ (nhiều dòng/vấn đề) sang Issue_Levels rồi viết lại báo cáo.
  */
 var HISTORY_COL = 'Lịch sử chuyển cấp';
+var COMMENT_COL = 'Bình luận';
 function levelsSheet_() {
   if (MEMO_.levelsSheet) return MEMO_.levelsSheet;
   var book = book_('STORE_MASTER');
@@ -1070,12 +1071,26 @@ function levelsSheet_() {
   return MEMO_.levelsSheet;
 }
 // Issue tracker: 1 dòng / vấn đề — thông tin gốc ở cấp 1, tình trạng theo cấp hiện tại
+// Bình luận của từng vấn đề (cũ trên, mới dưới), lấy từ Issue_Log
+function commentsByIssue_() {
+  var sh = sheet_('STORE_MASTER', SH.ISSUE_LOG), last = sh.getLastRow(), out = {};
+  if (last < 2) return out;
+  sh.getRange(2, 1, last - 1, 6).getValues().forEach(function (r) {
+    if (r[4] !== 'Bình luận' || !r[1]) return;
+    var id = String(r[1]);
+    (out[id] = out[id] || []).push((r[0] instanceof Date ? fmt_(r[0], 'dd/MM HH:mm') : String(r[0])) + ' · ' + r[3] + ': ' + r[5]);
+  });
+  return out;
+}
 function writeTrackerReport_(sorted) {
   var t = issueSheet_();
-  if (t.H[HISTORY_COL] === undefined) {
-    t.sh.getRange(1, t.width + 1).setValue(HISTORY_COL);
-    t = issueSheet_();
-  }
+  [HISTORY_COL, COMMENT_COL].forEach(function (col) {
+    if (t.H[col] === undefined) {
+      t.sh.getRange(1, t.width + 1).setValue(col);
+      t = issueSheet_();
+    }
+  });
+  var cmts = commentsByIssue_();
   var now = Date.now();
   var rows = groupIssues_(sorted).map(function (is) {
     var first = is.levels[0], cur = is.current;
@@ -1093,6 +1108,7 @@ function writeTrackerReport_(sorted) {
     row[t.H[HISTORY_COL]] = is.levels.slice(1).map(function (L) {
       return 'Cấp ' + L.level + ' · ' + fmt_(L.created, 'dd/MM HH:mm') + ' · ' + (L.escBy || '') + ' → ' + (L.escTo || '') + (L.escReason ? ': ' + L.escReason : '');
     }).join('\n');
+    row[t.H[COMMENT_COL]] = (cmts[is.id] || []).join('\n');
     return row;
   });
   var last = t.sh.getLastRow();
