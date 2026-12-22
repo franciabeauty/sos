@@ -854,7 +854,7 @@
             ${canCreateIssue() ? `<button data-new-issue>${ic('issue', 'icon-sm')} Báo vấn đề</button>` : ''}
           </div>
         </div>
-        <div class="tabs2" id="st2">${[['contact', 'Liên hệ'], ['assort', 'Assortment'], ['ctkm', 'CTKM'], ['issues', 'Vấn đề'], ['pog', 'POG']].map(([k, l]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${l}${k === 'issues' && (storeByCode(code) || {}).issues ? ` <span class="tab-n">${storeByCode(code).issues}</span>` : ''}</button>`).join('')}<span class="thumb"></span></div>
+        <div class="tabs2" id="st2">${[['issues', 'Vấn đề'], ['contact', 'Liên hệ'], ['assort', 'Assortment'], ['ctkm', 'CTKM'], ['pog', 'POG']].map(([k, l]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${l}${k === 'issues' && (storeByCode(code) || {}).issues ? ` <span class="tab-n">${storeByCode(code).issues}</span>` : ''}</button>`).join('')}<span class="thumb"></span></div>
         <div id="stPane"></div>`;
       const ni = $('[data-new-issue]', sh.body); if (ni) ni.onclick = () => openIssueCreate(s.code);
       const tabsEl = $('#st2', sh.body);
