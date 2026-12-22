@@ -832,7 +832,7 @@
     try { store.set(LS.boot, JSON.stringify(S.boot)); } catch (e) {}
   }
 
-  async function openStore(code, tab = 'contact') {
+  async function openStore(code, tab = 'issues') {
     const s0 = storeByCode(code);
     if (!s0) return;
     const sh = openSheet({ title: '', body: '<div class="skel" style="height:150px"></div>', cls: 'store-sheet', wide: true });
