@@ -854,7 +854,7 @@
             ${canCreateIssue() ? `<button data-new-issue>${ic('issue', 'icon-sm')} Báo vấn đề</button>` : ''}
           </div>
         </div>
-        <div class="tabs2" id="st2">${[['contact', 'Liên hệ'], ['assort', 'Assortment'], ['ctkm', 'CTKM'], ['pog', 'POG']].map(([k, l]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}<span class="thumb"></span></div>
+        <div class="tabs2" id="st2">${[['contact', 'Liên hệ'], ['assort', 'Assortment'], ['ctkm', 'CTKM'], ['issues', 'Vấn đề'], ['pog', 'POG']].map(([k, l]) => `<button data-k="${k}" class="${cur === k ? 'on' : ''}">${l}${k === 'issues' && (storeByCode(code) || {}).issues ? ` <span class="tab-n">${storeByCode(code).issues}</span>` : ''}</button>`).join('')}<span class="thumb"></span></div>
         <div id="stPane"></div>`;
       const ni = $('[data-new-issue]', sh.body); if (ni) ni.onclick = () => openIssueCreate(s.code);
       const tabsEl = $('#st2', sh.body);
@@ -869,6 +869,7 @@
         if (cur === 'assort') p.innerHTML = assortPane(d);
         if (cur === 'ctkm') p.innerHTML = ctkmPane(d);
         if (cur === 'pog') p.innerHTML = pogPane(st, d);
+        if (cur === 'issues') { storeIssuesPane(p, st); return; }
         bindPane(p, st, d);
       };
       pane();
@@ -883,6 +884,21 @@
       sh.body.innerHTML = `<div class="empty">${emptyArt('store')}<b>Không tải được cửa hàng</b>${esc(e.message)}</div>`;
     }
     return sh;
+
+    // tab Vấn đề trong cửa hàng: danh sách vấn đề của riêng cửa hàng này
+    async function storeIssuesPane(p, st) {
+      p.innerHTML = '<div class="skel" style="height:96px;margin-bottom:10px"></div><div class="skel" style="height:96px"></div>';
+      try { await loadIssues(); } catch (e) { p.innerHTML = `<div class="empty"><b>Không tải được vấn đề</b>${esc(e.message)}</div>`; return; }
+      if (cur !== 'issues') return;
+      const mine = S.issues.filter((i) => String(i.code) === String(st.code));
+      const openN = mine.filter(isOpenIssue).length;
+      p.innerHTML = `<div class="section-t"><h4>Vấn đề tại cửa hàng</h4><span>${mine.length ? `${openN} đang mở · ${mine.length - openN} đã đóng` : ''}</span></div>
+        <div class="cards stagger">${mine.length ? mine.map(issueCard).join('') : `<div class="empty" style="padding:22px 10px">${emptyArt('check')}<b>Cửa hàng chưa có vấn đề nào</b></div>`}</div>
+        ${canCreateIssue() ? `<div style="margin-top:14px"><button class="btn btn-primary btn-block" data-store-new>${ic('issue', 'icon-sm')} Báo vấn đề cho cửa hàng này</button></div>` : ''}`;
+      $$('.issue', p).forEach((b) => (b.onclick = () => { buzz(6); openIssue(b.dataset.id); }));
+      const nb = $('[data-store-new]', p); if (nb) nb.onclick = () => openIssueCreate(st.code);
+      animateIn(p);
+    }
 
     function bindPane(p, st, d) {
       const ub = $('[data-upd-contact]', p);
@@ -1229,10 +1245,24 @@
         <button class="kpi glass press" style="--i:2;--c:var(--coral)" data-k="late"><div class="v num" data-to="${late.length}">0</div><div class="l">Trễ hạn</div></button>
       </div>
       <div class="seg glass"><button data-mode="mine">Giao cho tôi</button><button data-mode="all">Tất cả</button><span class="thumb"></span></div>
+      <div class="search issue-search">${ic('search')}<input class="input" id="isq" type="search" placeholder="Tìm theo tên cửa hàng" value="${esc(S.issueQuery || '')}" autocomplete="off"></div>
       <div class="chips">${defs.map(([k, l]) => `<button class="chip ${f[k].length ? 'on' : ''}" data-f="${k}">${l}${f[k].length ? ` <span class="n">${f[k].length}</span>` : ''}</button>`).join('')}
         ${S.routeIssueCodes ? `<span class="chip on">Tuyến hôm nay</span>` : ''}${Object.values(f).some((x) => x.length) || S.routeIssueCodes ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
-      <div class="list-meta"><span><b>${list.length}</b> vấn đề</span>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
-      <div class="cards stagger">${list.length ? list.map(issueCard).join('') : `<div class="empty">${emptyArt('check')}<b>${S.issueScope === 'mine' ? 'Không có vấn đề nào giao cho bạn' : 'Chưa có vấn đề nào'}</b>${canCreateIssue() ? 'Gặp vấn đề tại cửa hàng thì bấm nút + để báo.' : 'Vấn đề của các cửa hàng bạn phụ trách sẽ hiện ở đây.'}</div>`}</div>`;
+      <div class="list-meta"><span id="isCount"></span>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
+      <div class="cards stagger" id="isCards"></div>`;
+    // tìm theo tên/mã cửa hàng: chỉ vẽ lại danh sách, giữ nguyên ô nhập
+    let shown = list;
+    const fill = () => {
+      const q = fold((S.issueQuery || '').trim());
+      shown = q ? list.filter((i) => fold(`${i.store} ${i.code}`).includes(q)) : list;
+      $('#isCount', v).innerHTML = `<b>${shown.length}</b> vấn đề`;
+      $('#isCards', v).innerHTML = shown.length ? shown.map(issueCard).join('')
+        : q ? `<div class="empty">${emptyArt('search')}<b>Không có cửa hàng nào khớp "${esc(S.issueQuery.trim())}"</b>Thử gõ ít chữ hơn, hoặc chuyển sang "Tất cả".</div>`
+        : `<div class="empty">${emptyArt('check')}<b>${S.issueScope === 'mine' ? 'Không có vấn đề nào giao cho bạn' : 'Chưa có vấn đề nào'}</b>${canCreateIssue() ? 'Gặp vấn đề tại cửa hàng thì bấm nút + để báo.' : 'Vấn đề của các cửa hàng bạn phụ trách sẽ hiện ở đây.'}</div>`;
+      $$('.issue', v).forEach((b) => (b.onclick = () => { buzz(6); openIssue(b.dataset.id); }));
+    };
+    fill();
+    $('#isq', v).oninput = (e) => { S.issueQuery = e.target.value; fill(); };
     const seg = $('.seg', v);
     $$('button', seg).forEach((b) => b.classList.toggle('on', b.dataset.mode === S.issueScope));
     const th = $('.thumb', seg), on = $('button.on', seg);
@@ -1249,9 +1279,8 @@
     $$('[data-f]', v).forEach((b) => (b.onclick = () => issueFilterPicker(b.dataset.f, defs.find((d) => d[0] === b.dataset.f)[1])));
     const clr = $('[data-clear]', v);
     if (clr) clr.onclick = () => { S.issueFilters = { status: [], chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; drawIssues(); };
-    $$('.issue', v).forEach((b) => (b.onclick = () => { buzz(6); openIssue(b.dataset.id); }));
     const ex = $('#expIssues', v);
-    if (ex) ex.onclick = () => exportIssues(list);
+    if (ex) ex.onclick = () => exportIssues(shown);
     animateIn(v);
   }
   function issueCard(is, i) {

@@ -569,3 +569,9 @@ img.face { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: 
 .me-face { width: 44px; height: 44px; flex: none; font-size: 15px; }
 .av-edit { display: grid; place-items: center; padding: 6px 0 18px; }
 .av-big { position: relative; overflow: hidden; width: 128px; height: 128px; border-radius: 50%; display: grid; place-items: center; font-size: 40px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #037EF3, #7552CC); box-shadow: 0 10px 28px rgba(3, 126, 243, .28); }
+
+/* tìm vấn đề theo cửa hàng; số vấn đề trên tab cửa hàng */
+.issue-search { margin: 12px 0 2px; }
+.tab-n { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; margin-left: 2px; border-radius: 9px; font-size: 10.5px; font-weight: 700; background: var(--butter); color: #6b4a00; vertical-align: 1px; }
+.tabs2 button { flex: 1 1 auto; padding: 0 6px; white-space: nowrap; }
+@media (max-width: 430px) { .tabs2 button { font-size: 12.5px; padding: 0 4px; } }
