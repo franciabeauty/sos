@@ -10,7 +10,7 @@
 
 var TZ = 'Asia/Ho_Chi_Minh';
 var TOKEN_DAYS = 30;
-var CACHE_TTL = 300;          // 5 phút
+var CACHE_TTL = 600;          // 10 phút; trigger warmCache làm mới mỗi 5 phút trong giờ làm việc
 var HASH_ROUNDS = 200;
 var DEFAULT_DEADLINE_DAYS = 3;
 var CHUNK_BYTES = 8 * 1024 * 1024;
@@ -1629,4 +1629,24 @@ function rebuildIssueReport() {
     Logger.log('Issue tracker: ' + n + ' vấn đề, Issue_Levels: ' + d.levels.length + ' dòng');
     return n;
   });
+}
+
+/**
+ * Giữ sẵn bộ nhớ đệm để người mở app đầu tiên không phải chờ đọc lại toàn bộ sheet.
+ * Chạy 6h–22h mỗi 5 phút (trigger tạo bằng installWarmTrigger, chạy tay 1 lần trong trình chỉnh sửa).
+ */
+function warmCache() {
+  var h = Number(Utilities.formatDate(new Date(), TZ, 'H'));
+  if (h < 6 || h >= 22) return;
+  MEMO_ = {};
+  cacheDel_(['users', 'stores', 'pog', 'assort2', 'ctkm']);
+  usersCached_(); readStores_(); readPog_(); readAssort_(); readCtkm_();
+}
+function installWarmTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'warmCache') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('warmCache').timeBased().everyMinutes(5).create();
+  warmCache();
+  Logger.log('Đã tạo trigger warmCache mỗi 5 phút');
 }

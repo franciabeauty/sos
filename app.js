@@ -6,7 +6,7 @@
   const QS = new URLSearchParams(location.search);
   const MOCK = QS.has('mock') || !CFG.API_URL;
   const SINGLE_MAX = 12 * 1024 * 1024;   // ảnh <= 12MB gửi 1 lần, lớn hơn thì chia khúc
-  const LS = { token: 'sos_token', user: 'sos_user', boot: 'sos_boot' };
+  const LS = { token: 'sos_token', user: 'sos_user', boot: 'sos_boot', issues: 'sos_issues', det: 'sos_det' };
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
@@ -217,6 +217,26 @@
   }
 
   /* ======================= feedback ======================= */
+  // thông báo cho thao tác chạy nền: "Đang lưu…" → "Đã lưu" hoặc lỗi kèm nút Thử lại
+  function pendingToast(msg) {
+    let root = $('.toasts');
+    if (!root) { root = document.createElement('div'); root.className = 'toasts'; document.body.appendChild(root); }
+    const t = document.createElement('div');
+    t.className = 'toast glass info pending';
+    t.innerHTML = `<span class="ic"><span class="spin sm"></span></span><span class="msg">${esc(msg)}</span>`;
+    root.appendChild(t);
+    const bye = (ms) => setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 320); }, ms);
+    return {
+      done(m) { t.className = 'toast glass ok'; t.innerHTML = `<span class="ic">${ic('check', 'icon-sm')}</span><span>${esc(m)}</span>`; buzz(8); bye(2200); },
+      fail(m, label, fn) {
+        t.className = 'toast glass err';
+        t.innerHTML = `<span class="ic">${ic('x', 'icon-sm')}</span><span>${esc(m)}</span>${label ? `<button class="toast-act">${esc(label)}</button>` : ''}`;
+        buzz([20, 40, 20]);
+        const b = $('.toast-act', t); if (b) b.onclick = () => { t.remove(); fn(); };
+        bye(9000);
+      }
+    };
+  }
   function toast(msg, kind = 'ok') {
     let root = $('.toasts');
     if (!root) { root = document.createElement('div'); root.className = 'toasts'; document.body.appendChild(root); }
@@ -351,7 +371,7 @@
     store.set(LS.user, JSON.stringify(user));
   }
   function logout(expired) {
-    store.del(LS.token); store.del(LS.user); store.del(LS.boot);
+    store.del(LS.token); store.del(LS.user); store.del(LS.boot); store.del(LS.issues); store.del(LS.det);
     S.token = ''; S.user = null; S.boot = null; S.issues = null; S.users = null; S.details = {};
     sheetStack.slice().forEach((s) => s.close());
     renderLogin(expired ? 'Phiên đăng nhập đã hết hạn, đăng nhập lại nhé.' : '');
@@ -425,17 +445,84 @@
   }
 
   /* ======================= boot ======================= */
+  /* Hiện ngay dữ liệu đã lưu trên máy, tải bản mới ở nền rồi cập nhật nhẹ (không vẽ lại cả trang) */
   async function start() {
     const cached = store.get(LS.boot);
+    let fromCache = false;
     if (cached && !S.boot) {
-      try { S.boot = JSON.parse(cached); renderShell(); } catch (e) {}
+      try {
+        S.boot = JSON.parse(cached);
+        if (S.boot.user && S.user && S.boot.user.username !== S.user.username) S.boot = null;
+        else { if (!S.storeMode) S.storeMode = S.user && S.user.role === 'sr' ? 'today' : 'near'; renderShell(); fromCache = true; }
+      } catch (e) { S.boot = null; }
     }
+    if (!S.issues) { try { const ci = JSON.parse(store.get(LS.issues) || 'null'); if (ci && ci.u === (S.user || {}).username) { S.issues = ci.list; S.issuesStale = true; } } catch (e) {} }
+    try { const cd = JSON.parse(store.get(LS.det) || 'null'); if (cd && cd.u === (S.user || {}).username) S.details = Object.assign({}, cd.map, S.details); } catch (e) {}
     if (!S.boot) renderShell(true);
+    syncing(true);
     try {
-      await loadBoot();
+      if (fromCache) await loadBootSoft(); else await loadBoot();
+      prefetchDetails();
     } catch (e) {
-      if (e.code !== 'AUTH' && e.code !== 'MUST_CHANGE') toast(e.message, 'err');
-    }
+      if (e.code !== 'AUTH' && e.code !== 'MUST_CHANGE') toast(fromCache ? 'Đang dùng dữ liệu đã lưu — ' + e.message : e.message, fromCache ? 'info' : 'err');
+    } finally { syncing(false); }
+  }
+  // người dùng gõ xong (rời ô nhập) thì mới vẽ lại phần dữ liệu mới về trong lúc gõ
+  document.addEventListener('focusout', () => setTimeout(() => {
+    if (S.pendingRedraw && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) { S.pendingRedraw = false; softRedraw(); }
+  }, 150));
+  // nút làm mới xoay nhẹ khi đang đồng bộ ở nền
+  function syncing(on) {
+    S.syncing = on;
+    const b = $('#refreshBtn'); if (b) b.classList.toggle('syncing', on);
+  }
+  // bootstrap mới về: cập nhật dữ liệu, chỉ vẽ lại phần đang xem nếu người dùng không đang gõ/đang mở bảng
+  async function loadBootSoft() {
+    const b = await api('bootstrap');
+    S.boot = b; S.user = b.user;
+    store.set(LS.user, JSON.stringify(b.user));
+    try { store.set(LS.boot, JSON.stringify(b)); } catch (e) {}
+    updateBadge();
+    const mb = $('#meBtn'); if (mb) mb.innerHTML = face(S.user.name);
+    softRedraw();
+    if (S.issuesStale) loadIssues(true).then(() => softRedraw('issues')).catch(() => {});
+  }
+  function softRedraw(only) {
+    if (only && S.tab !== only) return;
+    const busyTyping = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName) && $('#view').contains(document.activeElement);
+    if (busyTyping) { S.pendingRedraw = true; return; }
+    const y = scrollY;
+    if (S.tab === 'stores') renderStores();
+    else if (S.tab === 'issues') { if (S.issues) drawIssues(); }
+    else renderProgress(S.tab);
+    scrollTo({ top: y });
+  }
+  // lưu chi tiết cửa hàng trên máy để lần sau mở ngay (tối đa 40 cửa hàng gần nhất)
+  function saveDetails() {
+    try {
+      const keys = Object.keys(S.details).sort((x, y) => (S.details[y]._at || 0) - (S.details[x]._at || 0)).slice(0, 40);
+      const map = {}; keys.forEach((k) => (map[k] = S.details[k]));
+      store.set(LS.det, JSON.stringify({ u: S.user.username, map }));
+    } catch (e) {}
+  }
+  async function getDetail(code, fresh) {
+    const c = S.details[code];
+    if (c && !fresh && c._at && Date.now() - c._at < 10 * 60 * 1000) return c;
+    const d = await api('storeDetail', { code });
+    d._at = Date.now();
+    S.details[code] = d;
+    saveDetails();
+    return d;
+  }
+  // tải sẵn chi tiết cửa hàng của tuyến hôm nay (SR) hoặc vài cửa hàng gần nhất, 2 luồng song song
+  async function prefetchDetails() {
+    if (!S.boot || S.prefetched) return;
+    S.prefetched = true;
+    let codes = [];
+    if (isSR()) codes = todayRoute().map((s) => s.code);
+    codes = codes.filter((c) => !(S.details[c] && Date.now() - (S.details[c]._at || 0) < 10 * 60 * 1000)).slice(0, 15);
+    const run = async () => { while (codes.length) { const c = codes.shift(); try { await getDetail(c, true); } catch (e) { return; } } };
+    await Promise.all([run(), run()]);
   }
   async function loadBoot(hard) {
     if (hard) await api('refresh');
@@ -876,11 +963,16 @@
       sh.redraw = () => draw(d);
     };
     try {
-      const d = S.details[code] || await api('storeDetail', { code });
-      S.details[code] = d;
-      if (d.store) replaceStore(d.store);
-      draw(d);
+      const c = S.details[code];
+      const fresh = c && c._at && Date.now() - c._at < 10 * 60 * 1000;
+      if (c) { if (c.store) replaceStore(c.store); draw(c); }
+      if (!fresh) {
+        const d = await getDetail(code, true);
+        if (d.store) replaceStore(d.store);
+        if (sh.el.isConnected && JSON.stringify(Object.assign({}, d, { _at: 0 })) !== JSON.stringify(Object.assign({}, c || {}, { _at: 0 }))) draw(d);
+      }
     } catch (e) {
+      if (S.details[code]) return sh;
       sh.body.innerHTML = `<div class="empty">${emptyArt('store')}<b>Không tải được cửa hàng</b>${esc(e.message)}</div>`;
     }
     return sh;
@@ -1022,12 +1114,12 @@
     } catch (e) { busy(btn, false); toast(e.message, 'err'); }
   }
 
-  function openContactForm(s, done) {
-    const c = s.contact;
+  function openContactForm(s, done, prefill, pmode, preason) {
+    const c = prefill && !prefill.refused ? { name: prefill.name, phone: prefill.phone, title: prefill.title, note: prefill.note, status: 'done' } : s.contact;
     const titles = S.boot.contactTitles || [];
     const reasons = S.boot.refuseReasons || ['Chuỗi không cho cung cấp', 'Cửa hàng trưởng không đồng ý', 'Cửa hàng đang đóng cửa', 'Không gặp được người phụ trách', 'Khác'];
-    let mode = c.status === 'refused' ? 'refused' : 'ok';
-    let reason = '';
+    let mode = pmode || (c.status === 'refused' ? 'refused' : 'ok');
+    let reason = preason || '';
     const sh = openSheet({
       title: 'Cập nhật liên hệ', sub: esc(s.name),
       body: `<div class="seg glass" id="cmode" style="margin-bottom:14px"><button data-mode="ok">Có thông tin liên hệ</button><button data-mode="refused">Không xin được</button><span class="thumb"></span></div>
@@ -1039,7 +1131,7 @@
             <input class="input" name="title" style="margin-top:8px" value="${esc(c.title)}" placeholder="Hoặc nhập chức vụ khác"></div>
         </div>
         <div id="noFields" class="hidden">
-          <div class="field"><span>Lý do không xin được</span><div class="radio-row" id="reasons">${reasons.map((t) => `<button type="button" class="chip" data-r="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
+          <div class="field"><span>Lý do không xin được</span><div class="radio-row" id="reasons">${reasons.map((t) => `<button type="button" class="chip" data-r="${esc(t)}" ${t === reason ? 'class="chip on"' : ''}>${esc(t)}</button>`).join('')}</div></div>
         </div>
         <label class="field"><span>Ghi chú</span><textarea class="input" name="note" placeholder="Giờ dễ liên hệ, người thay thế…">${c.status === 'refused' ? '' : esc(c.note)}</textarea></label>
         <div class="form-error"></div></form>`,
@@ -1073,19 +1165,32 @@
         if (!/^(\+?84|0)\d{8,10}$/.test(phone)) { err.textContent = 'Số điện thoại chưa đúng (VD 0901234567)'; f.phone.focus(); return; }
         payload = { code: s.code, name: f.name.value.trim(), phone, title: f.title.value.trim(), note: f.note.value.trim() };
       }
-      busy(btn, true);
-      try {
-        const r = await api('updateContact', payload);
-        const before = storeStats(S.boot.stores);
+      // phản hồi ngay: cập nhật màn hình trước, gửi server ở nền; lỗi thì hoàn lại và cho thử lại
+      const before = storeStats(S.boot.stores);
+      const old = JSON.parse(JSON.stringify(storeByCode(s.code) || s));
+      const now = new Date();
+      const optimistic = Object.assign({}, old, { contact: mode === 'refused'
+        ? { name: '', phone: '', title: '', note: 'Không xin được: ' + reason + (payload.note ? ' — ' + payload.note : ''), status: 'refused', at: now.toLocaleDateString('vi-VN'), by: S.user.name }
+        : { name: payload.name, phone: payload.phone, title: payload.title, note: payload.note, status: 'done', at: now.toLocaleDateString('vi-VN'), by: S.user.name } });
+      replaceStore(optimistic);
+      if (S.details[s.code]) S.details[s.code].store = optimistic;
+      sh.close();
+      if (mode !== 'refused') burst(btn);
+      done && done();
+      afterProgressChange(before);
+      softRedraw();
+      const t = pendingToast(mode === 'refused' ? 'Đang ghi nhận…' : 'Đang lưu liên hệ…');
+      api('updateContact', payload).then((r) => {
         replaceStore(r.store);
-        if (S.details[s.code]) S.details[s.code].store = r.store;
-        sh.close();
-        toast(mode === 'refused' ? 'Đã ghi nhận không xin được liên hệ' : 'Đã lưu liên hệ', mode === 'refused' ? 'info' : 'ok');
-        if (mode !== 'refused') burst(btn);
+        if (S.details[s.code]) { S.details[s.code].store = r.store; saveDetails(); }
+        t.done(mode === 'refused' ? 'Đã ghi nhận không xin được liên hệ' : 'Đã lưu liên hệ');
+      }).catch((x) => {
+        replaceStore(old);
+        if (S.details[s.code]) S.details[s.code].store = old;
+        softRedraw();
         done && done();
-        afterProgressChange(before);
-        if (S.tab === 'stores') renderStoreAreaSoft();
-      } catch (x) { busy(btn, false); err.textContent = x.message; }
+        t.fail('Chưa lưu được liên hệ ' + s.name + ': ' + x.message, 'Thử lại', () => openContactForm(old, done, payload, mode, reason));
+      });
     };
   }
   function renderStoreAreaSoft() {
@@ -1197,17 +1302,24 @@
   const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Trễ hạn': 'var(--coral)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
 
   async function loadIssues(force) {
-    if (S.issues && !force) return S.issues;
+    if (S.issues && !force && !S.issuesStale) return S.issues;
     S.issues = await api('issues');
+    S.issuesStale = false;
+    try { store.set(LS.issues, JSON.stringify({ u: S.user.username, list: S.issues })); } catch (e) {}
     S.boot.badge.myOpen = S.issues.filter((i) => isMine(i) && isOpenIssue(i)).length;
     updateBadge();
     return S.issues;
   }
   async function renderIssues() {
     const v = $('#view');
-    if (!S.issues) v.innerHTML = `<div class="cards">${'<div class="skel" style="height:110px"></div>'.repeat(4)}</div>`;
     addFab();
-    try { await loadIssues(); } catch (e) { v.innerHTML = `<div class="empty">${emptyArt('issue')}<b>Không tải được vấn đề</b>${esc(e.message)}</div>`; return; }
+    if (S.issues && S.issuesStale) {
+      drawIssues();
+      loadIssues(true).then(() => softRedraw('issues')).catch(() => {});
+      return;
+    }
+    if (!S.issues) v.innerHTML = `<div class="cards">${'<div class="skel" style="height:110px"></div>'.repeat(4)}</div>`;
+    try { await loadIssues(); } catch (e) { v.innerHTML = `<div class="empty">${emptyArt('issue')}<b>Không tải được vấn đề</b>${esc(e.message)}<div style="margin-top:12px"><button class="btn btn-ghost" id="retryIss">${ic('refresh', 'icon-sm')} Thử lại</button></div></div>`; const rb = $('#retryIss', v); if (rb) rb.onclick = () => renderIssues(); return; }
     if (S.tab !== 'issues') return;
     drawIssues();
   }
@@ -1543,8 +1655,7 @@
       skus = []; skuList = []; drawSkus();
       if (store) {
         try {
-          const d = S.details[store.code] || await api('storeDetail', { code: store.code });
-          S.details[store.code] = d;
+          const d = await getDetail(store.code);
           skuList = (d.assortment || []).map((x) => (x.sub ? x : Object.assign({}, x, { brand: classify(x.name)[0], sub: classify(x.name)[1] })));
         } catch (e) {}
       }
@@ -1672,8 +1783,7 @@
     const add = photoPicker($('#addPh', sh.el), 6);
     (async () => {
       try {
-        const d = S.details[is.code] || await api('storeDetail', { code: is.code });
-        S.details[is.code] = d;
+        const d = await getDetail(is.code);
         skuList = (d.assortment || []).map((x) => (x.sub ? x : Object.assign({}, x, { brand: classify(x.name)[0], sub: classify(x.name)[1] })));
       } catch (e) {}
     })();
