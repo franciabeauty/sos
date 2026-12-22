@@ -1253,7 +1253,7 @@
         <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
         <div class="card steps" style="padding:14px">${lv}</div>
         <div class="section-t"><h4>Hoạt động</h4></div>
-        <div class="card" style="padding:4px 14px">${(is.logs || []).slice().reverse().map((l) => `<div class="log"><span class="who"><i style="--wc:${personColor(l.who)}">${esc(initials(l.who))}</i></span><div class="lb"><b>${esc(l.who)}</b> <small>${esc(l.action)} · ${fmtDT(l.at)}</small><p>${esc(l.content)}</p></div></div>`).join('') || '<div class="log">Chưa có hoạt động.</div>'}</div>`;
+        <div class="card" id="logBox" style="padding:4px 14px">${(is.logs || []).slice().reverse().map((l) => `<div class="log"><span class="who"><i style="--wc:${personColor(l.who)}">${esc(initials(l.who))}</i></span><div class="lb"><b>${esc(l.who)}</b> <small>${esc(l.action)} · ${fmtDT(l.at)}</small><p>${esc(l.content)}</p></div></div>`).join('') || '<div class="log">Chưa có hoạt động.</div>'}</div>`;
       sh.foot && sh.foot.remove();
       const foot = document.createElement('footer');
       foot.className = 'sheet-foot';
@@ -1261,10 +1261,33 @@
       $('.sheet', sh.el).appendChild(foot);
       sh.foot = foot;
       $('#cmtSend', foot).onclick = async (e) => {
-        const t = $('#cmt', foot).value.trim();
+        const box = $('#cmt', foot), t = box.value.trim();
         if (!t) return;
-        const b = e.currentTarget; b.disabled = true;
-        try { await api('issueComment', { id: is.id, text: t }); is = await api('issueGet', { id: is.id }); draw(); toast('Đã gửi bình luận'); } catch (x) { toast(x.message, 'err'); b.disabled = false; }
+        const b = e.currentTarget;
+        // hiện ngay trạng thái "Đang gửi…" vì server mất vài giây
+        b.disabled = true; box.disabled = true;
+        b.classList.add('sending');
+        b.innerHTML = '<span class="spin" aria-hidden="true"></span>';
+        b.setAttribute('aria-label', 'Đang gửi bình luận');
+        foot.classList.add('is-sending');
+        const lb = $('#logBox', sh.body);
+        const pend = document.createElement('div');
+        pend.className = 'log pending';
+        pend.innerHTML = `<span class="who"><i style="--wc:${personColor(S.user.name)}">${esc(initials(S.user.name))}</i></span><div class="lb"><b>${esc(S.user.name)}</b> <small class="sending-tag"><span class="spin sm" aria-hidden="true"></span>Đang gửi…</small><p>${esc(t)}</p></div>`;
+        if (lb) { lb.prepend(pend); pend.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+        try {
+          await api('issueComment', { id: is.id, text: t });
+          is = await api('issueGet', { id: is.id });
+          draw();
+          toast('Đã gửi bình luận');
+        } catch (x) {
+          pend.remove();
+          toast('Chưa gửi được: ' + x.message, 'err');
+          b.disabled = false; box.disabled = false; b.classList.remove('sending');
+          b.innerHTML = ic('send'); b.setAttribute('aria-label', 'Gửi bình luận');
+          foot.classList.remove('is-sending');
+          box.focus();
+        }
       };
       const ph = is.photos || [];
       $$('[data-ph]', sh.body).forEach((b) => (b.onclick = () => viewer(ph, Number(b.dataset.ph))));

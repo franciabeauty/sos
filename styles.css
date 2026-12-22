@@ -550,3 +550,13 @@ details.grp[open] .grp-body { animation: viewIn .3s var(--ease) both; }
 .comment-box .send-btn:active { background: #026BD0; color: #fff; }
 .comment-box .send-btn:disabled { opacity: .6; }
 .comment-box textarea { resize: none; }
+
+/* bình luận đang gửi */
+@keyframes sos-spin { to { transform: rotate(360deg); } }
+.spin { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, .45); border-top-color: #fff; animation: sos-spin .8s linear infinite; display: inline-block; }
+.spin.sm { width: 11px; height: 11px; border-width: 2px; border-color: rgba(3, 126, 243, .25); border-top-color: var(--iris); margin-right: 5px; vertical-align: -1px; }
+.comment-box .send-btn.sending, .comment-box .send-btn.sending:disabled { opacity: 1; background: var(--iris); }
+.is-sending textarea { opacity: .55; }
+.log.pending { opacity: .65; }
+.log.pending .sending-tag { color: var(--iris); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
