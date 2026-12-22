@@ -1007,61 +1007,79 @@
     if ((before.ct < before.total && now.ct === now.total) || (before.pg < before.pogTotal && now.pg === now.pogTotal)) setTimeout(celebrate, 400);
   }
 
+  // Cập nhật POG: 2 khu riêng cho Bigen và Cleo, mỗi khu tối đa 2 ảnh; điền 1 hoặc cả 2
   function openPogUpload(s, d, done) {
-    let type = 'bigen';
-    const files = [];
+    const TYPES = [['bigen', 'POG Bigen'], ['cleo', 'POG Cleo']];
+    const files = { bigen: [], cleo: [] };
+    const block = ([t, label]) => `<div class="pog-up" data-t="${t}">
+        <div class="pog-up-h"><b>${label}</b><span class="cnt" data-cnt="${t}">0/2 ảnh</span></div>
+        <div class="drop">
+          <label>${ic('camera')}<span>Chụp ảnh</span><input type="file" accept="image/*" capture="environment" data-t="${t}"></label>
+          <label>${ic('image')}<span>Chọn từ máy</span><input type="file" accept="image/*" multiple data-t="${t}"></label>
+        </div>
+        <div class="previews" data-pv="${t}"></div>
+      </div>`;
     const sh = openSheet({
       title: 'Cập nhật POG', sub: esc(s.name) + ' · ảnh gốc, không nén',
-      body: `<div class="seg glass" id="ptype" style="margin-bottom:14px"><button data-mode="bigen" class="on">POG Bigen</button><button data-mode="cleo">POG Cleo</button><span class="thumb"></span></div>
-        <div class="drop">
-          <label>${ic('camera')}<span>Chụp ảnh</span><input type="file" accept="image/*" capture="environment"></label>
-          <label>${ic('image')}<span>Chọn từ máy</span><input type="file" accept="image/*" multiple></label>
-        </div>
-        <div class="previews" id="pvs"></div>
-        <p style="color:var(--muted);font-size:12.5px;margin:10px 2px">Tối đa 2 ảnh mỗi lần. Ảnh mới thành POG 1, ảnh cũ chuyển xuống POG 2 và vẫn giữ trong lịch sử.</p>
+      body: `${TYPES.map(block).join('')}
+        <p style="color:var(--muted);font-size:12.5px;margin:4px 2px 10px">Chỉ cần chọn ảnh cho loại muốn cập nhật. Mỗi loại tối đa 2 ảnh; ảnh mới thành POG 1, ảnh cũ chuyển xuống POG 2 và vẫn giữ trong lịch sử.</p>
         <label class="field"><span>Ghi chú POG (không bắt buộc)</span><textarea class="input" id="pnote" placeholder="VD: kệ mới, đã đổi vị trí Cleo"></textarea></label>
         <div class="form-error"></div>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="pSave" disabled>${ic('up', 'icon-sm')} Tải ảnh lên</button>`
     });
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
-    const seg = $('#ptype', sh.el);
-    const place = () => { const on = $('button.on', seg), th = $('.thumb', seg); th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft - 4}px)`; };
-    requestAnimationFrame(place);
-    $$('button', seg).forEach((b) => (b.onclick = () => { type = b.dataset.mode; $$('button', seg).forEach((x) => x.classList.toggle('on', x === b)); place(); buzz(5); }));
-    const pvs = $('#pvs', sh.el), saveBtn = $('#pSave', sh.el);
-    const draw = () => {
-      pvs.innerHTML = files.map((f, i) => `<div class="pv" data-i="${i}"><img src="${f.url}" alt=""><button class="x" data-rm="${i}" aria-label="Bỏ ảnh">${ic('x', 'icon-sm')}</button><span class="sz">${fmtSize(f.file.size)}</span><div class="prog"><i></i></div></div>`).join('');
-      $$('[data-rm]', pvs).forEach((b) => (b.onclick = () => { URL.revokeObjectURL(files[b.dataset.rm].url); files.splice(Number(b.dataset.rm), 1); draw(); }));
-      saveBtn.disabled = !files.length;
+    const saveBtn = $('#pSave', sh.el);
+    const total = () => files.bigen.length + files.cleo.length;
+    const draw = (t) => {
+      const pv = $(`[data-pv="${t}"]`, sh.el);
+      pv.innerHTML = files[t].map((f, i) => `<div class="pv" data-i="${i}"><img src="${f.url}" alt=""><button class="x" data-rm="${i}" aria-label="Bỏ ảnh">${ic('x', 'icon-sm')}</button><span class="sz">${fmtSize(f.file.size)}</span><div class="prog"><i></i></div></div>`).join('');
+      $$('[data-rm]', pv).forEach((b) => (b.onclick = () => { const i = Number(b.dataset.rm); URL.revokeObjectURL(files[t][i].url); files[t].splice(i, 1); draw(t); }));
+      $(`[data-cnt="${t}"]`, sh.el).textContent = files[t].length + '/2 ảnh';
+      $(`.pog-up[data-t="${t}"]`, sh.el).classList.toggle('has', files[t].length > 0);
+      const n = total();
+      saveBtn.disabled = !n;
+      saveBtn.innerHTML = `${ic('up', 'icon-sm')} ${n ? 'Tải ' + n + ' ảnh lên' : 'Tải ảnh lên'}`;
     };
     $$('.drop input', sh.el).forEach((inp) => (inp.onchange = () => {
-      Array.from(inp.files).forEach((f) => { if (files.length < 2 && /^image\//.test(f.type || 'image/')) files.push({ file: f, url: URL.createObjectURL(f) }); });
-      if (inp.files.length + files.length > 2 && files.length === 2) toast('Mỗi lần tối đa 2 ảnh', 'info');
+      const t = inp.dataset.t, arr = files[t];
+      const picked = Array.from(inp.files).filter((f) => /^image\//.test(f.type || 'image/'));
+      let skipped = 0;
+      picked.forEach((f) => { if (arr.length < 2) arr.push({ file: f, url: URL.createObjectURL(f) }); else skipped++; });
+      if (skipped) toast('Mỗi loại tối đa 2 ảnh', 'info');
       inp.value = '';
       buzz(8);
-      draw();
+      draw(t);
     }));
     saveBtn.onclick = async () => {
       const err = $('.form-error', sh.el);
       err.textContent = '';
       busy(saveBtn, true, 'Đang tải ảnh…');
-      $$('[data-rm]', pvs).forEach((b) => b.remove());
+      $$('[data-rm]', sh.el).forEach((b) => b.remove());
+      $$('.drop', sh.el).forEach((x) => x.classList.add('locked'));
       const before = storeStats(S.boot.stores);
-      let pog = null;
+      const note = $('#pnote', sh.el).value.trim();
+      let pog = null, noteSent = false;
       try {
-        // upload ảnh cũ trước để ảnh chọn đầu tiên nằm ở vị trí 1
-        for (let i = files.length - 1; i >= 0; i--) {
-          const bar = $(`.pv[data-i="${i}"] .prog i`, pvs);
-          const r = await uploadImage(files[i].file, { purpose: 'pog', code: s.code, type, note: i === 0 ? $('#pnote', sh.el).value.trim() : '' }, (p) => { bar.style.width = Math.round(p * 100) + '%'; });
-          bar.style.width = '100%';
-          $(`.pv[data-i="${i}"]`, pvs).classList.add('ok');
-          pog = r.pog;
+        for (const [t] of TYPES) {
+          const arr = files[t];
+          // upload ảnh chọn sau trước, để ảnh chọn đầu tiên nằm ở vị trí 1
+          for (let i = arr.length - 1; i >= 0; i--) {
+            if (arr[i].done) continue;
+            const el = $(`[data-pv="${t}"] .pv[data-i="${i}"]`, sh.el), bar = $('.prog i', el);
+            const last = !noteSent && i === 0;
+            const r = await uploadImage(arr[i].file, { purpose: 'pog', code: s.code, type: t, note: last ? note : '' }, (p) => { bar.style.width = Math.round(p * 100) + '%'; });
+            if (last) noteSent = true;
+            arr[i].done = true;
+            bar.style.width = '100%';
+            el.classList.add('ok');
+            pog = r.pog;
+          }
         }
-        const note = $('#pnote', sh.el).value.trim();
         if (note && pog) pog.note = note;
         replaceStore({ code: s.code, pog: 'done' });
         S.details[s.code] && (S.details[s.code].store = Object.assign({}, S.details[s.code].store || {}, { pog: 'done' }));
-        toast('Đã cập nhật POG');
+        const doneTypes = TYPES.filter(([t]) => files[t].length).map(([, l]) => l).join(' và ');
+        toast('Đã cập nhật ' + doneTypes);
         burst(saveBtn);
         await sleep(650);
         sh.close();
@@ -1070,7 +1088,8 @@
         if (S.tab === 'stores') renderStoreAreaSoft();
       } catch (x) {
         busy(saveBtn, false);
-        err.textContent = x.message + ' — ảnh đã tải xong vẫn được giữ.';
+        $$('.drop', sh.el).forEach((el) => el.classList.remove('locked'));
+        err.textContent = x.message + ' — ảnh đã tải xong vẫn được giữ, bấm lại để tải tiếp ảnh còn lại.';
       }
     };
   }
