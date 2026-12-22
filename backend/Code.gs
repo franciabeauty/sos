@@ -28,7 +28,7 @@ var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
 
 // Trạng thái chỉ còn: Mở, Trễ hạn (tự tính theo hạn của cấp hiện tại), Đóng
 var ST = { OPEN: 'Mở', LATE: 'Trễ hạn', CLOSED: 'Đóng' };
-var ISSUE_TYPES = ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Khác'];
+var ISSUE_TYPES = ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Assortment', 'Khác'];
 var POG_DONE = 'Đã cập nhật POG', POG_TODO = 'Chưa cập nhật POG', POG_NA = 'Không áp dụng POG';
 var CONTACT_DONE = 'Đã cập nhật', CONTACT_NONE = 'Chưa có', CONTACT_REFUSED = 'Không xin được';
 var REFUSE_REASONS = ['Chuỗi không cho cung cấp', 'Cửa hàng trưởng không đồng ý', 'Cửa hàng đang đóng cửa', 'Không gặp được người phụ trách', 'Khác'];
