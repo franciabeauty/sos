@@ -22,8 +22,8 @@ var SH = {
   ASSORT: 'ASSORTMENT', CTKM: 'CTKM', POG: 'POG', MAP_CHUOI: 'MAP_CHUOI'
 };
 
-var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', fin: 'viewall', audit: 'viewall', hr: 'viewall', ss: 'ss', sr: 'sr' };
-var ROLE_LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
+var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', so_trade: 'viewall', fin: 'viewall', audit: 'viewall', hr: 'viewall', ss: 'ss', sr: 'sr' };
+var ROLE_LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', so_trade: 'SO/Trade', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
 var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
 
 // Trạng thái chỉ còn: Mở, Trễ hạn (tự tính theo hạn của cấp hiện tại), Đóng
