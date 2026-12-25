@@ -197,6 +197,7 @@ const rep = IT.data.slice(1).filter(r => r[0]);
 const hc = IT.data[0].indexOf('Lịch sử chuyển cấp');
 ok(rep.length === 2 && rep[0][0] === is2.id && rep[1][0] === is1.id, 'tracker report: 1 row per issue, newest first');
 ok(rep[1][18] === 4 && rep[1][15] === 'Đóng' && rep[1][10] === 'Nguyễn Văn Hào' && rep[1][14] === 'Có (3 lần)' && rep[0][15] === 'Trễ hạn', 'report row: current level, status, assignee kept');
+ok(IT.data[0].indexOf('PO lúc') < 0 && IT.data[0].indexOf('Đã có PO') > 0, 'tracker has no PO lúc column');
 ok(hc > 0 && rep[1][hc].split('\n').length === 3 && rep[1][hc].startsWith('Cấp 2 ·') && rep[0][hc] === '', 'history column');
 ok(String(rep[1][12]).includes('drive.google.com/file/d/' + ph.fileId), 'photo link stored');
 freshMemo();

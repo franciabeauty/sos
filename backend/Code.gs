@@ -1168,7 +1168,8 @@ function commentsByIssue_() {
 var BRAND_COL = 'Brand';
 function writeTrackerReport_(sorted) {
   var t = issueSheet_();
-  PO_COLS.map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL]).forEach(function (col) {
+  if (t.H[IC.poAt] !== undefined) { t.sh.deleteColumn(t.H[IC.poAt] + 1); t = issueSheet_(); }
+  PO_COLS.filter(function (k) { return k !== 'poAt'; }).map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL]).forEach(function (col) {
     if (t.H[col] === undefined) {
       t.sh.getRange(1, t.width + 1).setValue(col);
       t = issueSheet_();
@@ -1214,7 +1215,6 @@ function writeTrackerReport_(sorted) {
   if (rows.length) {
     t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
     t.sh.getRange(2, t.H[IC.deadline] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy');
-    if (t.H[IC.poAt] !== undefined) t.sh.getRange(2, t.H[IC.poAt] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
   }
 }
 function ensureCols_(sh, names) {

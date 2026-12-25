@@ -57,6 +57,7 @@ class Sheet {
   getLastRow() { for (let i = this.data.length - 1; i >= 0; i--) if (this.data[i].some(v => v !== '' && v !== null && v !== undefined) || Object.keys(this.formulas).some(k => k.startsWith((i + 1) + ':'))) return i + 1; return 0; }
   getLastColumn() { return this.width(); }
   insertColumnAfter(c) { this.data.forEach(r => { while (r.length < c) r.push(''); r.splice(c, 0, ''); }); return this; }
+  deleteColumn(c) { this.data.forEach(r => { if (r.length >= c) r.splice(c - 1, 1); }); return this; }
   getMaxRows() { return Math.max(1000, this.data.length); }
   ensure(r, c) { while (this.data.length < r) this.data.push([]); for (let i = 0; i < this.data.length; i++) while (this.data[i].length < c) this.data[i].push(''); }
   getRange(r, c, nr, nc) { return new Range(this, r, c, nr || 1, nc || 1); }
