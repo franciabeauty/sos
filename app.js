@@ -832,6 +832,10 @@
     }
     renderFilterList(area);
   }
+  // màn chờ khi mở cửa hàng / vấn đề: 4 chấm màu nhún nhảy + 1 dòng chữ
+  function loaderHTML(text) {
+    return `<div class="sos-loader" role="status" aria-live="polite"><div class="hop">${['iris', 'mint', 'butter', 'coral'].map((c, i) => `<i style="--c:var(--${c});--d:${i * 0.12}s"></i>`).join('')}</div><span>${esc(text)}</span></div>`;
+  }
   function emptyArt(icon) { return `<div class="art">${ic(icon)}</div>`; }
   function geoNotice() {
     if (S.geoState === 'denied') return `<div class="notice warn">${ic('pin')}<span>Chưa bật vị trí nên chưa tính được khoảng cách.</span><button class="chip" data-geo style="margin-left:auto">Thử lại</button></div>`;
@@ -922,7 +926,7 @@
   async function openStore(code, tab = 'issues') {
     const s0 = storeByCode(code);
     if (!s0) return;
-    const sh = openSheet({ title: '', body: '<div class="skel" style="height:150px"></div>', cls: 'store-sheet', wide: true });
+    const sh = openSheet({ title: '', body: loaderHTML('Đang mở cửa hàng…'), cls: 'store-sheet', wide: true });
     $('.sheet-head', sh.el).style.paddingBottom = '0';
     let cur = tab;
     const draw = (d) => {
@@ -979,7 +983,7 @@
 
     // tab Vấn đề trong cửa hàng: danh sách vấn đề của riêng cửa hàng này
     async function storeIssuesPane(p, st) {
-      p.innerHTML = '<div class="skel" style="height:96px;margin-bottom:10px"></div><div class="skel" style="height:96px"></div>';
+      p.innerHTML = loaderHTML('Đang tải vấn đề…');
       try { await loadIssues(); } catch (e) { p.innerHTML = `<div class="empty"><b>Không tải được vấn đề</b>${esc(e.message)}</div>`; return; }
       if (cur !== 'issues') return;
       const mine = S.issues.filter((i) => String(i.code) === String(st.code));
@@ -1425,7 +1429,7 @@
   }
 
   async function openIssue(id) {
-    const sh = openSheet({ title: esc(id), body: '<div class="skel" style="height:120px;margin-bottom:10px"></div><div class="skel" style="height:200px"></div>', wide: true });
+    const sh = openSheet({ title: esc(id), body: loaderHTML('Đang mở vấn đề…'), wide: true });
     let is;
     try { is = await api('issueGet', { id }); } catch (e) { sh.body.innerHTML = `<div class="empty"><b>Không tải được</b>${esc(e.message)}</div>`; return; }
     const draw = () => {
@@ -1992,7 +1996,7 @@
 
   /* ======================= admin ======================= */
   async function openAdmin() {
-    const sh = openSheet({ title: 'Quản lý tài khoản', sub: 'Đặt lại mật khẩu khi nhân viên quên', body: '<div class="skel" style="height:300px"></div>', wide: true });
+    const sh = openSheet({ title: 'Quản lý tài khoản', sub: 'Đặt lại mật khẩu khi nhân viên quên', body: loaderHTML('Đang tải tài khoản…'), wide: true });
     try {
       const list = await api('adminUsers');
       sh.body.innerHTML = `<div class="card">${list.map((u) => `<div class="urow"><span class="avatar" style="width:34px;height:34px;font-size:12px;background:${personColor(u.name)}">${face(u.name)}</span>
