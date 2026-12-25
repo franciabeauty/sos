@@ -1204,8 +1204,7 @@ function writeTrackerReport_(sorted) {
     var brands = [];
     String(first.skuName || '').split('\n').forEach(function (n) {
       n = n.trim(); if (!n) return;
-      var b = classify_(n, pmap)[0];
-      if (brands.indexOf(b) < 0) brands.push(b);
+      brands.push(classify_(n, pmap)[0]);
     });
     row[t.H[BRAND_COL]] = brands.join('\n');
     return row;
