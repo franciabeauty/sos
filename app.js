@@ -1661,7 +1661,7 @@
     let skuList = [], skus = [];
     const types = S.boot.issueTypes;
     const sh = openSheet({
-      title: 'Báo vấn đề', sub: 'Giao cho người phụ trách, hạn mặc định 3 ngày',
+      title: 'Báo vấn đề',
       wide: true,
       body: `<form id="icf" novalidate>
         <div class="field"><span>Cửa hàng</span><button type="button" class="input" id="pickStore" style="text-align:left;display:flex;align-items:center;gap:8px">${store ? esc(store.name) : '<span style="color:var(--muted)">Chọn cửa hàng</span>'}</button></div>
