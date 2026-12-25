@@ -22,7 +22,7 @@ var SH = {
   ASSORT: 'ASSORTMENT', CTKM: 'CTKM', POG: 'POG', MAP_CHUOI: 'MAP_CHUOI'
 };
 
-var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', so_trade: 'viewall', fin: 'viewall', audit: 'viewall', hr: 'viewall', ss: 'ss', sr: 'sr' };
+var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', so_trade: 'full', fin: 'viewall', audit: 'viewall', hr: 'viewall', ss: 'ss', sr: 'sr' };
 var ROLE_LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', so_trade: 'SO/Trade', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
 var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
 
@@ -1373,7 +1373,7 @@ function escalateOptions_(is) {
     return ss ? [ss] : active('ss');
   }
   if (holder.role === 'ss') return active('kam');
-  if (holder.role === 'kam') return active('sd');
+  if (holder.role === 'kam' || holder.role === 'so_trade') return active('sd');
   return [];
 }
 function namesFromUsernames_(arr, me) {
