@@ -179,6 +179,9 @@ bad(call('issueClose', { id: is1.id, evidence: [] }, tSd), 'close needs evidence
 bad(call('issueClose', { id: is1.id, evidence: [ph.fileId] }, tMinh), 'KAM1 never escalated-to cannot close', 'Chỉ người phụ trách');
 must(call('issueComment', { id: is1.id, text: 'Đã chốt với chuỗi' }, tFin), 'viewer comments');
 is1 = must(call('issueClose', { id: is1.id, evidence: [ph.fileId], note: 'Đã giao hàng' }, tMai), 'SS (escalated-to at level 2) closes');
+{ const ia = must(call('issueCreate', { code: 'S001', type: 'Assortment', title: 'Thiếu SKU' }, tMai), 'create assortment');
+  const ca = must(call('issueClose', { id: ia.id, evidence: [], note: 'Đã listing' }, ia.assignee === 'Nguyễn Văn Hào' ? tHao : tMai), 'assortment closes without photo');
+  ok(ca.status === 'Đóng', 'assortment closed'); must(call('issueDelete', { id: ia.id, reason: 'Tạo trùng' }, tMai), 'cleanup'); }
 ok(is1.status === 'Đóng' && is1.levels.every(L => L.status === 'Đóng'), 'all levels closed');
 const g = must(call('issueGet', { id: is1.id }, tHao), 'get');
 ok(g.logs.length >= 6 && g.logs.some(l => l.action === 'Bình luận'), 'logs: ' + g.logs.map(l => l.action).join(','));

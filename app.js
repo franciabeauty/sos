@@ -1946,9 +1946,10 @@
     };
   }
   function openCloseIssue(is, done) {
+    const optional = is.type === 'Assortment';
     const sh = openSheet({
-      title: 'Đóng vấn đề', sub: 'Cần ít nhất 1 ảnh bằng chứng',
-      body: `<div class="field"><span>Ảnh bằng chứng</span><div id="evp"></div></div>
+      title: 'Đóng vấn đề', sub: optional ? 'Ảnh bằng chứng không bắt buộc' : 'Cần ít nhất 1 ảnh bằng chứng',
+      body: `<div class="field"><span>Ảnh bằng chứng${optional ? ' (không bắt buộc)' : ''}</span><div id="evp"></div></div>
         <label class="field"><span>Kết quả xử lý</span><textarea class="input" id="cn" placeholder="Đã xử lý thế nào"></textarea></label><div class="form-error"></div>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-mint" id="cOk">${ic('check', 'icon-sm')} Đóng vấn đề</button>`
     });
@@ -1956,10 +1957,10 @@
     const ph = photoPicker($('#evp', sh.el), 4);
     $('#cOk', sh.el).onclick = async (e) => {
       const btn = e.currentTarget, err = $('.form-error', sh.el);
-      if (!ph.files.length) { err.textContent = 'Thêm ít nhất 1 ảnh bằng chứng'; return; }
-      busy(btn, true, 'Đang tải ảnh…');
+      if (!ph.files.length && !optional) { err.textContent = 'Thêm ít nhất 1 ảnh bằng chứng'; return; }
+      busy(btn, true, ph.files.length ? 'Đang tải ảnh…' : 'Đang đóng…');
       try {
-        const ids = await ph.upload('evidence');
+        const ids = ph.files.length ? await ph.upload('evidence') : [];
         await api('issueClose', { id: is.id, evidence: ids, note: $('#cn', sh.el).value.trim() });
         sh.close();
         done();

@@ -1623,11 +1623,13 @@ function apiIssueDelete_(ctx, req) {
   });
 }
 
+// Loại vấn đề đóng không cần ảnh bằng chứng
+var NO_EVIDENCE_TYPES = { 'Assortment': true };
 function apiIssueClose_(ctx, req) {
   var ev = (req.evidence || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); });
-  if (!ev.length) throw uerr_('Cần ít nhất 1 ảnh bằng chứng để đóng');
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     var cur = is.current;
+    if (!ev.length && !NO_EVIDENCE_TYPES[is.type]) throw uerr_('Cần ít nhất 1 ảnh bằng chứng để đóng');
     if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng');
     if (!canClose_(u, is)) throw uerr_('Chỉ người phụ trách hoặc người được chuyển cấp đến mới đóng được vấn đề');
     var now = new Date();
