@@ -1262,6 +1262,10 @@ function srOwnsIssue_(u, is) {
   var s = storeIndex_()[String(is.code)];
   return !!s && (eqName_(s.sr, u.name) || eqName_(s.mcp, u.name));
 }
+function canPo_(u, is) {
+  if (canClose_(u, is) || canEditIssue_(u, is) || eqName_(is.current.assignee, u.name)) return true;
+  return u.group === 'ss' && issueVisible_(u, is);
+}
 function issueVisible_(u, is) {
   if (u.group === 'full' || u.group === 'viewall') return true;
   if (u.group === 'sr') return srOwnsIssue_(u, is);
@@ -1303,7 +1307,7 @@ function issueOut_(u, is) {
       follow: eqName_(cur.assignee, u.name) || meHolder || eqName_(is.creator, u.name) || u.group === 'full',
       comment: true,
       delete: eqName_(is.creator, u.name),
-      po: canClose_(u, is) || canEditIssue_(u, is) || eqName_(is.current.assignee, u.name),
+      po: canPo_(u, is),
       edit: canEditIssue_(u, is)
     },
     escalateOptions: meHolder ? opts.map(function (x) { return { username: x.username, name: x.name, roleLabel: ROLE_LABEL[x.role] || x.role }; }) : []
@@ -1516,7 +1520,7 @@ function apiIssueEdit_(ctx, req) {
 // Đã có PO: đính kèm file/ảnh PO (không bắt buộc để đóng vấn đề). req.remove = true để bỏ đánh dấu
 function apiIssuePo_(ctx, req) {
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
-    if (!(canClose_(u, is) || canEditIssue_(u, is) || eqName_(is.current.assignee, u.name))) throw uerr_('Bạn không cập nhật PO cho vấn đề này được');
+    if (!canPo_(u, is)) throw uerr_('Bạn không cập nhật PO cho vấn đề này được');
     var all = levels.filter(function (L) { return L.id === is.id; });
     var now = new Date();
     if (req.remove) {
