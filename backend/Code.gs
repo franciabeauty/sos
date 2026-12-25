@@ -673,13 +673,17 @@ function classify_(name, pmap) {
   if (/bigen/i.test(name)) return ['Bigen', 'Bigen khác'];
   return ['Khác', 'Khác'];
 }
+function productMap_() {
+  var pmap = {};
+  var ps = book_('CAM_NANG').getSheetByName('PRODUCT_MAP');
+  if (ps) ps.getDataRange().getDisplayValues().slice(1).forEach(function (r) {
+    if (str_(r[0])) pmap[norm_(r[0])] = [str_(r[1]) || 'Khác', str_(r[2]) || 'Khác'];
+  });
+  return pmap;
+}
 function readAssort_() {
   return cached_('assort2', function () {
-    var pmap = {};
-    var ps = book_('CAM_NANG').getSheetByName('PRODUCT_MAP');
-    if (ps) ps.getDataRange().getDisplayValues().slice(1).forEach(function (r) {
-      if (str_(r[0])) pmap[norm_(r[0])] = [str_(r[1]) || 'Khác', str_(r[2]) || 'Khác'];
-    });
+    var pmap = productMap_();
     var v = sheet_('CAM_NANG', SH.ASSORT).getDataRange().getDisplayValues();
     var H = headerMap_(v[0]);
     var cCode = H['StoreCode'] !== undefined ? H['StoreCode'] : 1;
@@ -1161,6 +1165,7 @@ function commentsByIssue_() {
   });
   return out;
 }
+var BRAND_COL = 'Brand';
 function writeTrackerReport_(sorted) {
   var t = issueSheet_();
   PO_COLS.map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL]).forEach(function (col) {
@@ -1169,6 +1174,13 @@ function writeTrackerReport_(sorted) {
       t = issueSheet_();
     }
   });
+  if (t.H[BRAND_COL] === undefined) {
+    var after = t.H[IC.store] !== undefined ? t.H[IC.store] + 1 : t.width;
+    t.sh.insertColumnAfter(after);
+    t.sh.getRange(1, after + 1).setValue(BRAND_COL);
+    t = issueSheet_();
+  }
+  var pmap = productMap_();
   var cmts = commentsByIssue_();
   var now = Date.now();
   var rows = groupIssues_(sorted).map(function (is) {
@@ -1189,6 +1201,13 @@ function writeTrackerReport_(sorted) {
       return 'Cấp ' + L.level + ' · ' + fmt_(L.created, 'dd/MM HH:mm') + ' · ' + (L.escBy || '') + ' → ' + (L.escTo || '') + (L.escReason ? ': ' + L.escReason : '');
     }).join('\n');
     row[t.H[COMMENT_COL]] = (cmts[is.id] || []).join('\n');
+    var brands = [];
+    String(first.skuName || '').split('\n').forEach(function (n) {
+      n = n.trim(); if (!n) return;
+      var b = classify_(n, pmap)[0];
+      if (brands.indexOf(b) < 0) brands.push(b);
+    });
+    row[t.H[BRAND_COL]] = brands.join('\n');
     return row;
   });
   var last = t.sh.getLastRow();
