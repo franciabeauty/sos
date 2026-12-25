@@ -1395,7 +1395,8 @@ function escalateOptions_(is) {
     return ss ? [ss] : active('ss');
   }
   if (holder.role === 'ss') return active('kam');
-  if (holder.role === 'kam' || holder.role === 'so_trade') return active('sd');
+  if (holder.role === 'kam') return active('sd').concat(active('so_trade'));
+  if (holder.role === 'so_trade') return active('sd');
   return [];
 }
 function namesFromUsernames_(arr, me) {
