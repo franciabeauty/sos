@@ -833,8 +833,41 @@
     renderFilterList(area);
   }
   // màn chờ khi mở cửa hàng / vấn đề: 4 chấm màu nhún nhảy + 1 dòng chữ
-  function loaderHTML(text) {
-    return `<div class="sos-loader" role="status" aria-live="polite"><div class="hop">${['iris', 'mint', 'butter', 'coral'].map((c, i) => `<i style="--c:var(--${c});--d:${i * 0.12}s"></i>`).join('')}</div><span>${esc(text)}</span></div>`;
+  const LOADER_ART = {
+    // xe máy chạy: bánh xe quay, thân xe nhún, vạch đường trôi ngược
+    bike: `<svg class="ld-bike" viewBox="0 0 200 110" aria-hidden="true">
+      <g class="road"><rect x="0" y="96" width="34" height="5" rx="2.5"/><rect x="60" y="96" width="34" height="5" rx="2.5"/><rect x="120" y="96" width="34" height="5" rx="2.5"/><rect x="180" y="96" width="34" height="5" rx="2.5"/><rect x="240" y="96" width="34" height="5" rx="2.5"/></g>
+      <g class="speed"><rect x="14" y="44" width="26" height="4" rx="2"/><rect x="4" y="58" width="34" height="4" rx="2"/><rect x="18" y="72" width="22" height="4" rx="2"/></g>
+      <g class="bike-body">
+        <path d="M78 74 L96 52 L128 52 L142 74 Z" fill="var(--iris)"/>
+        <path d="M128 52 L138 36" stroke="#1f2430" stroke-width="5" stroke-linecap="round"/>
+        <path d="M133 34 h12" stroke="#1f2430" stroke-width="5" stroke-linecap="round"/>
+        <rect x="88" y="44" width="30" height="9" rx="4.5" fill="#1f2430"/>
+        <rect x="58" y="40" width="26" height="22" rx="5" fill="var(--butter)"/><rect x="58" y="47" width="26" height="4" fill="var(--orange)"/>
+        <g class="rider"><path d="M102 44 L110 22 L120 24 L114 46 Z" fill="var(--coral)"/><circle cx="117" cy="14" r="9" fill="var(--mint)"/><path d="M110 12 a9 9 0 0 1 16 -2 l-2 4 h-14z" fill="#fff" opacity=".85"/><path d="M114 26 L134 36" stroke="var(--coral)" stroke-width="5" stroke-linecap="round"/></g>
+        <circle cx="146" cy="58" r="4" fill="var(--butter)"/>
+      </g>
+      <g class="wheel" style="transform-origin:84px 80px"><circle cx="84" cy="80" r="14" fill="#1f2430"/><circle cx="84" cy="80" r="6" fill="#fff"/><rect x="82.5" y="68" width="3" height="24" rx="1.5" fill="#fff" opacity=".7"/></g>
+      <g class="wheel" style="transform-origin:140px 80px"><circle cx="140" cy="80" r="14" fill="#1f2430"/><circle cx="140" cy="80" r="6" fill="#fff"/><rect x="138.5" y="68" width="3" height="24" rx="1.5" fill="#fff" opacity=".7"/></g>
+      <g class="puff"><circle cx="48" cy="80" r="5"/><circle cx="38" cy="76" r="4"/><circle cx="30" cy="82" r="3"/></g>
+    </svg>`,
+    // kính lúp soi qua thẻ vấn đề, có tia lấp lánh
+    lens: `<svg class="ld-lens" viewBox="0 0 200 120" aria-hidden="true">
+      <rect x="36" y="14" width="128" height="92" rx="14" fill="#fff" stroke="rgba(3,126,243,.18)" stroke-width="2"/>
+      <rect x="50" y="30" width="44" height="9" rx="4.5" fill="var(--coral)" opacity=".85"/>
+      <rect x="50" y="48" width="98" height="7" rx="3.5" fill="#dfe5ee"/><rect x="50" y="62" width="80" height="7" rx="3.5" fill="#dfe5ee"/><rect x="50" y="76" width="90" height="7" rx="3.5" fill="#dfe5ee"/>
+      <circle cx="140" cy="34" r="6" fill="var(--butter)"/>
+      <g class="glass-move">
+        <circle cx="0" cy="0" r="22" fill="rgba(12,185,193,.16)" stroke="var(--iris)" stroke-width="7"/>
+        <path d="M-8 -10 a12 12 0 0 1 12 -4" stroke="#fff" stroke-width="4" stroke-linecap="round" fill="none"/>
+        <path d="M16 16 L32 32" stroke="var(--orange)" stroke-width="10" stroke-linecap="round"/>
+      </g>
+      <g class="spark"><path d="M170 18 l3 7 7 3 -7 3 -3 7 -3 -7 -7 -3 7 -3z" fill="var(--butter)"/><path d="M28 92 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2z" fill="var(--mint)"/></g>
+    </svg>`
+  };
+  function loaderHTML(text, kind) {
+    const art = LOADER_ART[kind] || `<div class="hop">${['iris', 'mint', 'butter', 'coral'].map((c, i) => `<i style="--c:var(--${c});--d:${i * 0.12}s"></i>`).join('')}</div>`;
+    return `<div class="sos-loader" role="status" aria-live="polite">${art}<span>${esc(text)}</span></div>`;
   }
   function emptyArt(icon) { return `<div class="art">${ic(icon)}</div>`; }
   function geoNotice() {
@@ -926,7 +959,7 @@
   async function openStore(code, tab = 'issues') {
     const s0 = storeByCode(code);
     if (!s0) return;
-    const sh = openSheet({ title: '', body: loaderHTML('Đang mở cửa hàng…'), cls: 'store-sheet', wide: true });
+    const sh = openSheet({ title: '', body: loaderHTML('Đang đi tìm cửa hàng…', 'bike'), cls: 'store-sheet', wide: true });
     $('.sheet-head', sh.el).style.paddingBottom = '0';
     let cur = tab;
     const draw = (d) => {
@@ -983,7 +1016,7 @@
 
     // tab Vấn đề trong cửa hàng: danh sách vấn đề của riêng cửa hàng này
     async function storeIssuesPane(p, st) {
-      p.innerHTML = loaderHTML('Đang tải vấn đề…');
+      p.innerHTML = loaderHTML('Đang kiểm tra vấn đề…', 'lens');
       try { await loadIssues(); } catch (e) { p.innerHTML = `<div class="empty"><b>Không tải được vấn đề</b>${esc(e.message)}</div>`; return; }
       if (cur !== 'issues') return;
       const mine = S.issues.filter((i) => String(i.code) === String(st.code));
@@ -1429,7 +1462,7 @@
   }
 
   async function openIssue(id) {
-    const sh = openSheet({ title: esc(id), body: loaderHTML('Đang mở vấn đề…'), wide: true });
+    const sh = openSheet({ title: esc(id), body: loaderHTML('Đang kiểm tra vấn đề…', 'lens'), wide: true });
     let is;
     try { is = await api('issueGet', { id }); } catch (e) { sh.body.innerHTML = `<div class="empty"><b>Không tải được</b>${esc(e.message)}</div>`; return; }
     const draw = () => {
