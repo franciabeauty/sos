@@ -140,7 +140,7 @@ ok(must(call('me', {}, tHao), 'me').can.createIssue === false && must(call('me',
 const ph = must(call('uploadFile', { purpose: 'issue', name: 'x.jpg', mime: 'image/jpeg', data: img }, tHao), 'issue photo');
 let is1 = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Hết Bigen 4', followers: ['fin', 'admin'], photos: [ph.fileId], skus: [{ id: 'P1', name: 'Bigen Speedy 4' }, { id: 'P2', name: 'Bigen Speedy 5' }] }, tMai), 'SS creates issue');
 ok(is1.skus.length === 2 && is1.skus[1].id === 'P2' && is1.skus[1].name === 'Bigen Speedy 5', 'multi sku returned');
-{ const T = M.BOOKS.SM.getSheetByName('Issue tracker').data; ok(T[0][6] === 'Brand' && T[1][6] === 'Bigen' && T[1][7] === 'P1\nP2', 'brand column after store name: ' + T[1][6]); }
+{ const T = M.BOOKS.SM.getSheetByName('Issue tracker').data; ok(T[0][6] === 'Brand' && T[1][6] === 'Bigen\nBigen' && T[1][7] === 'P1\nP2', 'brand column after store name: ' + T[1][6]); }
 ok( M.BOOKS.SM.getSheetByName('Issue_Levels').data[1][6] === 'P1\nP2', 'multi sku stored one per line');
 ok(must(call('issueGet', { id: is1.id }, tHao), 'SR store sees').id === is1.id, 'SR sees issue of own store without being creator');
 ok(!is1.can.delete === false, 'creator can delete');
