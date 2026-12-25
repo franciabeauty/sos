@@ -58,8 +58,10 @@ var IC = {
   followers: 'Người được thông báo', photos: 'Hình ảnh', deadline: 'Thời hạn xử lý', escalated: 'Đã chuyển cấp?',
   status: 'Trạng thái', closedAt: 'Thời gian đóng', evidence: 'Bằng chứng', level: 'Cấp', chain: 'Chuỗi',
   ss: 'SS', sr: 'SR', creator: 'Người tạo', escBy: 'Người chuyển cấp', escReason: 'Lý do chuyển cấp',
-  note: 'Ghi chú xử lý', updatedAt: 'Cập nhật lúc', escTo: 'Chuyển cấp đến'
+  note: 'Ghi chú xử lý', updatedAt: 'Cập nhật lúc', escTo: 'Chuyển cấp đến',
+  po: 'Đã có PO', poFiles: 'File PO', poAt: 'PO lúc', poBy: 'Người cập nhật PO', poNote: 'Ghi chú PO'
 };
+var PO_COLS = ['po', 'poFiles', 'poAt', 'poBy', 'poNote'];
 
 /* ============================== ROUTER ============================== */
 
@@ -88,6 +90,7 @@ var ROUTES = {
   issueFollow:        { fn: apiIssueFollow_ },
   issueDelete:        { fn: apiIssueDelete_ },
   issueEdit:          { fn: apiIssueEdit_ },
+  issuePo:            { fn: apiIssuePo_ },
   users:              { fn: apiUsers_ },
   adminUsers:         { fn: apiAdminUsers_ },
   adminResetPassword: { fn: apiAdminResetPassword_ }
@@ -1013,12 +1016,38 @@ function rowToLevel_(r, H, rowNo) {
     row: rowNo, id: str_(g('id')), created: parseDate_(g('created')), type: str_(g('type')), title: str_(g('title')),
     code: str_(g('code')), store: str_(g('store')), sku: str_(g('sku')), skuName: str_(g('skuName')), detail: str_(g('detail')),
     assignee: str_(g('assignee')), followers: str_(g('followers')).split(/\s*[,\n]\s*/).filter(function (x) { return x; }),
-    photos: idsFromCell_(g('photos')), deadline: parseDate_(g('deadline')), escalated: str_(g('escalated')),
+    photos: idsFromCell_(g('photos')), deadline: endOfDay_(g('deadline')), escalated: str_(g('escalated')),
     status: str_(g('status')) === ST.CLOSED ? ST.CLOSED : ST.OPEN, closedAt: parseDate_(g('closedAt')), evidence: idsFromCell_(g('evidence')),
     level: Number(g('level')) || 1, chain: str_(g('chain')), ss: str_(g('ss')), sr: str_(g('sr')), creator: str_(g('creator')),
     escBy: str_(g('escBy')), escReason: str_(g('escReason')), note: str_(g('note')), updatedAt: parseDate_(g('updatedAt')),
-    escTo: str_(g('escTo'))
+    escTo: str_(g('escTo')),
+    po: str_(g('po')), poFiles: poFromCell_(g('poFiles')), poAt: parseDate_(g('poAt')), poBy: str_(g('poBy')), poNote: str_(g('poNote'))
   };
+}
+// File PO: mỗi dòng "tên file: link Drive"
+function poToCell_(files) {
+  return (files || []).map(function (f) { return (f.name ? f.name + ': ' : '') + fileLink_(f.id); }).join('\n');
+}
+function poFromCell_(v) {
+  return String(v || '').split('\n').map(function (line) {
+    var id = driveIdFrom_(line);
+    if (!id) return null;
+    var m = line.match(/^(.*?):\s*https?:/);
+    return { id: id, name: m ? m[1].trim() : '' };
+  }).filter(function (x) { return x; });
+}
+// thời hạn chỉ tính theo ngày: luôn là cuối ngày (23:59) theo giờ VN
+function endOfDay_(v) {
+  if (!v) return null;
+  var m = typeof v === 'string' && v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  var d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : parseDate_(v);
+  if (!d) return null;
+  var ymd = Utilities.formatDate(d, TZ, 'yyyy-MM-dd').split('-');
+  var out = new Date(Number(ymd[0]), Number(ymd[1]) - 1, Number(ymd[2]), 23, 59, 0);
+  // Date() theo múi giờ của project; đảm bảo khớp giờ VN
+  var shift = Number(Utilities.formatDate(out, TZ, 'H')) - 23;
+  if (shift) out = new Date(out.getTime() - shift * 3600000);
+  return out;
 }
 function levelToRow_(L, H, width) {
   var r = [];
@@ -1031,6 +1060,7 @@ function levelToRow_(L, H, width) {
   put('evidence', (L.evidence || []).map(fileLink_).join('\n')); put('level', L.level); put('chain', L.chain);
   put('ss', L.ss); put('sr', L.sr); put('creator', L.creator); put('escBy', L.escBy); put('escReason', L.escReason);
   put('note', L.note); put('updatedAt', L.updatedAt); put('escTo', L.escTo);
+  put('po', L.po); put('poFiles', poToCell_(L.poFiles)); put('poAt', L.poAt); put('poBy', L.poBy); put('poNote', L.poNote);
   return r;
 }
 function isOpen_(L) {
@@ -1114,6 +1144,7 @@ function levelsSheet_() {
       writeTrackerReport_(sortLevels_(lv));
     });
   }
+  ensureCols_(sh, PO_COLS.map(function (k) { return IC[k]; }));
   var w = sh.getLastColumn();
   MEMO_.levelsSheet = { sh: sh, H: headerMap_(sh.getRange(1, 1, 1, w).getDisplayValues()[0]), width: w };
   return MEMO_.levelsSheet;
@@ -1132,7 +1163,7 @@ function commentsByIssue_() {
 }
 function writeTrackerReport_(sorted) {
   var t = issueSheet_();
-  [HISTORY_COL, COMMENT_COL].forEach(function (col) {
+  PO_COLS.map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL]).forEach(function (col) {
     if (t.H[col] === undefined) {
       t.sh.getRange(1, t.width + 1).setValue(col);
       t = issueSheet_();
@@ -1147,6 +1178,7 @@ function writeTrackerReport_(sorted) {
     var fol = [];
     is.levels.forEach(function (L) { (L.followers || []).forEach(function (f) { if (fol.indexOf(f) < 0) fol.push(f); }); });
     R.followers = fol;
+    R.po = first.po; R.poFiles = first.poFiles; R.poAt = first.poAt; R.poBy = first.poBy; R.poNote = first.poNote;
     R.deadline = cur.deadline; R.closedAt = cur.closedAt; R.updatedAt = cur.updatedAt || first.updatedAt;
     R.evidence = cur.evidence; R.level = cur.level; R.note = cur.note;
     R.escBy = cur.level > 1 ? cur.escBy : ''; R.escReason = cur.level > 1 ? cur.escReason : ''; R.escTo = cur.level > 1 ? cur.escTo : '';
@@ -1161,7 +1193,17 @@ function writeTrackerReport_(sorted) {
   });
   var last = t.sh.getLastRow();
   if (last >= 2) t.sh.getRange(2, 1, last - 1, t.width).clearContent();
-  if (rows.length) t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
+  if (rows.length) {
+    t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
+    t.sh.getRange(2, t.H[IC.deadline] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy');
+    if (t.H[IC.poAt] !== undefined) t.sh.getRange(2, t.H[IC.poAt] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
+  }
+}
+function ensureCols_(sh, names) {
+  var w = sh.getLastColumn();
+  var head = sh.getRange(1, 1, 1, w).getDisplayValues()[0];
+  var miss = names.filter(function (n) { return head.indexOf(n) < 0; });
+  if (miss.length) sh.getRange(1, w + 1, 1, miss.length).setValues([miss]);
 }
 function loadIssueLevels_() {
   var t = levelsSheet_();
@@ -1248,7 +1290,9 @@ function issueOut_(u, is) {
   };
   return {
     id: is.id, created: iso_(is.created), type: is.type, title: is.title, code: is.code, store: is.store, chain: is.chain,
-    ss: is.ss, sr: is.sr, creator: is.creator, sku: is.levels[0].sku, skuName: is.levels[0].skuName, skus: splitSkus_(is.levels[0]),
+    ss: is.ss, sr: is.sr, creator: is.creator,
+    po: is.levels[0].po ? { files: is.levels[0].poFiles || [], at: iso_(is.levels[0].poAt), by: is.levels[0].poBy, note: is.levels[0].poNote } : null,
+    sku: is.levels[0].sku, skuName: is.levels[0].skuName, skus: splitSkus_(is.levels[0]),
     detail: is.levels[0].detail, photos: is.levels[0].photos, followers: cur.followers,
     level: cur.level, assignee: cur.assignee, holder: holder, deadline: iso_(cur.deadline),
     status: open ? (is.overdue ? ST.LATE : ST.OPEN) : ST.CLOSED,
@@ -1259,6 +1303,7 @@ function issueOut_(u, is) {
       follow: eqName_(cur.assignee, u.name) || meHolder || eqName_(is.creator, u.name) || u.group === 'full',
       comment: true,
       delete: eqName_(is.creator, u.name),
+      po: canClose_(u, is) || canEditIssue_(u, is) || eqName_(is.current.assignee, u.name),
       edit: canEditIssue_(u, is)
     },
     escalateOptions: meHolder ? opts.map(function (x) { return { username: x.username, name: x.name, roleLabel: ROLE_LABEL[x.role] || x.role }; }) : []
@@ -1350,9 +1395,7 @@ function nextIssueId_() {
   return 'SOS' + ym + '-' + ('000' + n).slice(-4);
 }
 function deadlineFrom_(v) {
-  var d = parseDate_(v);
-  if (!d) d = addDays_(new Date(), DEFAULT_DEADLINE_DAYS);
-  return d;
+  return endOfDay_(v) || endOfDay_(addDays_(new Date(), DEFAULT_DEADLINE_DAYS));
 }
 
 function apiIssueCreate_(ctx, req) {
@@ -1410,8 +1453,8 @@ function apiIssueUpdate_(ctx, req) {
     if (!eqName_(holderName_(is), u.name) && !eqName_(cur.assignee, u.name) && u.group !== 'full') throw uerr_('Bạn không cập nhật được vấn đề này');
     var changes = [];
     if (req.deadline) {
-      var d = parseDate_(req.deadline);
-      if (d) { changes.push('Thời hạn → ' + fmt_(d)); cur.deadline = d; }
+      var d = endOfDay_(req.deadline);
+      if (d) { changes.push('Thời hạn → ' + fmt_(d, 'dd/MM/yyyy')); cur.deadline = d; }
     }
     if (req.note !== undefined && str_(req.note) !== cur.note) {
       cur.note = str_(req.note);
@@ -1461,12 +1504,36 @@ function apiIssueEdit_(ctx, req) {
       if (!eqName_(a.name, first.assignee)) { changes.push('Người phụ trách: ' + first.assignee + ' → ' + a.name); setAll('assignee', a.name); }
     }
     if (req.deadline) {
-      var d = parseDate_(req.deadline);
-      if (d && isOpen_(cur) && (!cur.deadline || d.getTime() !== cur.deadline.getTime())) { changes.push('Thời hạn cấp ' + cur.level + ' → ' + fmt_(d)); cur.deadline = d; }
+      var d = endOfDay_(req.deadline);
+      if (d && isOpen_(cur) && (!cur.deadline || d.getTime() !== cur.deadline.getTime())) { changes.push('Thời hạn cấp ' + cur.level + ' → ' + fmt_(d, 'dd/MM/yyyy')); cur.deadline = d; }
     }
     if (!changes.length) return;
     cur.updatedAt = new Date();
     issueLog_(is.id, cur.level, u.name, 'Sửa', changes.join('; '));
+  });
+}
+
+// Đã có PO: đính kèm file/ảnh PO (không bắt buộc để đóng vấn đề). req.remove = true để bỏ đánh dấu
+function apiIssuePo_(ctx, req) {
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    if (!(canClose_(u, is) || canEditIssue_(u, is) || eqName_(is.current.assignee, u.name))) throw uerr_('Bạn không cập nhật PO cho vấn đề này được');
+    var all = levels.filter(function (L) { return L.id === is.id; });
+    var now = new Date();
+    if (req.remove) {
+      all.forEach(function (L) { L.po = ''; L.poFiles = []; L.poAt = ''; L.poBy = ''; L.poNote = ''; });
+      is.current.updatedAt = now;
+      issueLog_(is.id, is.current.level, u.name, 'Bỏ PO', '');
+      return;
+    }
+    var files = (Array.isArray(req.files) ? req.files : []).map(function (f) { return { id: str_(f && f.id), name: str_(f && f.name).replace(/[:\n]/g, ' ') }; })
+      .filter(function (f) { return /^[\w-]{20,}$/.test(f.id); });
+    if (files.length > 10) throw uerr_('Tối đa 10 file PO');
+    var keep = Array.isArray(req.keep) ? req.keep : (is.levels[0].poFiles || []).map(function (f) { return f.id; });
+    var old = (is.levels[0].poFiles || []).filter(function (f) { return keep.indexOf(f.id) >= 0; });
+    var merged = old.concat(files);
+    all.forEach(function (L) { L.po = 'Có'; L.poFiles = merged; L.poAt = now; L.poBy = u.name; L.poNote = str_(req.note); });
+    is.current.updatedAt = now;
+    issueLog_(is.id, is.current.level, u.name, 'Đã có PO', (merged.length ? merged.length + ' file' : 'không đính kèm') + (req.note ? ' · ' + str_(req.note) : ''));
   });
 }
 

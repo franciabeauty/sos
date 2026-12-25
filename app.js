@@ -37,13 +37,19 @@
     if (isNaN(d)) return String(iso);
     return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + (withTime ? ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) : '/' + d.getFullYear());
   }
+  // thời hạn tính theo ngày (không giờ)
   function relDue(iso) {
     if (!iso) return { text: '', cls: '' };
-    const ms = new Date(iso) - Date.now();
-    const h = Math.round(Math.abs(ms) / 3600000);
-    const txt = h < 24 ? h + ' giờ' : Math.round(h / 24) + ' ngày';
-    if (ms < 0) return { text: 'Trễ ' + txt, cls: 'late' };
-    return { text: 'Còn ' + txt, cls: ms < 86400000 ? 'soon' : '' };
+    const d = new Date(iso), t = new Date();
+    const day = (x) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+    const n = Math.round((day(d) - day(t)) / 86400000);
+    if (d < t) return { text: 'Trễ ' + Math.max(1, -n) + ' ngày', cls: 'late' };
+    if (n === 0) return { text: 'Hạn hôm nay', cls: 'soon' };
+    if (n === 1) return { text: 'Hạn ngày mai', cls: 'soon' };
+    return { text: 'Còn ' + n + ' ngày', cls: '' };
+  }
+  function dateInput(d) {
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   }
   function localInput(d) {
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
@@ -124,7 +130,8 @@
     history: 'M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4.5H8M12 8v4l3 2',
     edit: 'M4 20h4l10.5-10.5-4-4L4 16zM13 7l4 4',
     trash: 'M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5',
-    send: 'M21 3L10.5 13.5M21 3l-6.5 18-4-7.5-7.5-4z'
+    send: 'M21 3L10.5 13.5M21 3l-6.5 18-4-7.5-7.5-4z',
+    file: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4'
   };
   const ic = (n, cls = 'icon') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
@@ -1436,7 +1443,7 @@
     const st = issueStatus(is);
     const due = isOpenIssue(is) ? relDue(is.deadline) : { text: is.status === 'Đóng' ? 'Đóng ' + fmtDT(is.closedAt) : '', cls: '' };
     return `<button class="issue card" style="--i:${i};--sc:${statusColor(st)}" data-id="${esc(is.id)}">
-      <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
+      <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}${is.po ? `<span class="tag po">${ic('file', 'icon-xs')} Đã có PO</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
       <div class="t">${esc(is.title)}</div>
       <div class="s">${esc(is.store)} · ${esc(is.chain)}</div>
       <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${face(is.assignee)}</i>${esc(is.assignee)}</span>${is.level > 1 ? `<span class="who" title="Đang giữ ở cấp ${is.level}">${ic('up', 'icon-sm')}<i style="--wc:${personColor(issueHolder(is))}">${esc(initials(issueHolder(is)))}</i>${esc(firstName(issueHolder(is)))}</span>` : ''}
@@ -1475,7 +1482,7 @@
         const who = L.level > 1 && L.escTo ? L.escTo : L.assignee;
         return `<div class="step ${cur && isOpenIssue(is) ? 'cur' : ''}" style="--dc:${ls === 'Đã chuyển cấp' ? 'var(--orange)' : statusColor(ls)}"><span class="dot">${L.level}</span><div class="bd">
           <b>${esc(who)}</b> ${ls === 'Đã chuyển cấp' ? '<span class="tag warn">Đã chuyển cấp</span>' : statusTag(ls)}
-          <p>${L.level === 1 ? 'Người phụ trách' : 'Được chuyển cấp đến'} · hạn ${fmtDT(L.deadline)}${L.closedAt ? ' · đóng ' + fmtDT(L.closedAt) : ''}</p>
+          <p>${L.level === 1 ? 'Người phụ trách' : 'Được chuyển cấp đến'} · hạn ${fmtDT(L.deadline, false)}${L.closedAt ? ' · đóng ' + fmtDT(L.closedAt) : ''}</p>
           ${L.escReason ? `<p>Chuyển từ ${esc(L.escBy)}: “${esc(L.escReason)}”</p>` : ''}
           ${L.note ? `<p>Ghi chú: ${esc(L.note)}</p>` : ''}
           ${L.evidence && L.evidence.length ? `<div class="thumbs" style="margin-top:6px">${L.evidence.map((p, k) => `<button data-ev="${i}" data-k="${k}"><img src="${imgUrl(p, 200)}" alt="Bằng chứng"></button>`).join('')}</div>` : ''}
@@ -1484,6 +1491,7 @@
       const actions = [];
       if (is.can.escalate) actions.push(`<button class="btn btn-ghost" data-act="esc">${ic('up', 'icon-sm')} Chuyển cấp</button>`);
       if (is.can.close) actions.push(`<button class="btn btn-mint" data-act="close">${ic('check', 'icon-sm')} Đóng vấn đề</button>`);
+      if (is.can.po && !is.po) actions.push(`<button class="btn btn-ghost po-btn" data-act="po">${ic('file', 'icon-sm')} Đã có PO</button>`);
       if (is.can.edit) actions.push(`<button class="btn btn-ghost" data-act="edit">${ic('edit', 'icon-sm')} Sửa</button>`);
       if (is.can.delete) actions.push(`<button class="btn btn-ghost btn-danger" data-act="del">${ic('trash', 'icon-sm')} Xoá</button>`);
       sh.body.innerHTML = `
@@ -1500,6 +1508,11 @@
           </dl>
           ${is.photos && is.photos.length ? `<div class="thumbs" style="margin-top:12px">${is.photos.map((p, k) => `<button data-ph="${k}"><img src="${imgUrl(p, 200)}" alt="Ảnh vấn đề"></button>`).join('')}</div>` : ''}
         </div>
+        ${is.po ? `<div class="card po-card" style="padding:14px;margin-bottom:12px">
+          <div style="display:flex;align-items:center;gap:8px"><span class="tag po">${ic('file', 'icon-xs')} Đã có PO</span><small style="color:var(--muted)">${esc(is.po.by || '')} · ${fmtDT(is.po.at)}</small>${is.can.po ? `<button class="chip" data-act="po" style="margin-left:auto;height:30px">${ic('edit', 'icon-sm')} Cập nhật</button>` : ''}</div>
+          ${is.po.note ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(is.po.note)}</p>` : ''}
+          ${poFilesHTML(is.po.files)}
+        </div>` : ''}
         ${actions.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${actions.join('')}</div>` : ''}
         <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
         <div class="card steps" style="padding:14px">${lv}</div>
@@ -1561,6 +1574,7 @@
       if (a === 'esc') openEscalate(is, (name) => refresh('Đã chuyển cấp cho ' + name));
       if (a === 'close') openCloseIssue(is, () => refresh('Đã đóng vấn đề', 'party'));
       if (a === 'edit') openIssueEdit(is, () => refresh('Đã lưu thay đổi'));
+      if (a === 'po') openPo(is, (msg) => refresh(msg));
       if (a === 'del') openDeleteIssue(is, () => {
         sh.close();
         toast('Đã xoá ' + is.id);
@@ -1672,7 +1686,7 @@
         <div class="field"><span>Hình ảnh</span><div id="iphotos"></div></div>
         <label class="field"><span>Người phụ trách</span><select class="input" name="assignee" id="asg"></select></label>
         <div class="field"><span>Người được thông báo</span><button type="button" class="input" id="pickF" style="text-align:left">${'<span style="color:var(--muted)">Chọn người</span>'}</button></div>
-        <label class="field"><span>Thời hạn xử lý</span><input class="input" type="datetime-local" name="deadline" value="${localInput(plus3())}"></label>
+        <label class="field"><span>Thời hạn xử lý</span><input class="input" type="date" name="deadline" value="${dateInput(plus3())}"></label>
         <div class="form-error"></div></form>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="iSave">${ic('check', 'icon-sm')} Tạo vấn đề</button>`
     });
@@ -1725,7 +1739,7 @@
           code: store.code, type, title: f.title.value.trim(), detail: f.detail.value.trim(),
           skus,
           assignee: f.assignee.value, followers, photos: ids,
-          deadline: f.deadline.value ? new Date(f.deadline.value).toISOString() : ''
+          deadline: f.deadline.value || ''
         });
         sh.close();
         toast('Đã tạo ' + r.id);
@@ -1759,7 +1773,7 @@
       title: 'Chuyển cấp', sub: `Lên cấp ${is.level + 1}. Người phụ trách vẫn là ${esc(is.assignee)}`,
       body: `<div class="field"><span>Chuyển cấp đến</span><div class="radio-row" id="eto">${opts.map((u) => `<button type="button" class="chip ${u.username === to ? 'on' : ''}" data-u="${esc(u.username)}">${esc(u.name)} · ${esc(u.roleLabel)}</button>`).join('')}</div></div>
         <label class="field"><span>Lý do chuyển cấp</span><textarea class="input" id="er" placeholder="Đã làm gì, cần cấp trên hỗ trợ gì"></textarea></label>
-        <label class="field"><span>Thời hạn cho cấp mới</span><input class="input" type="datetime-local" id="ed" value="${localInput(plus3())}"></label><div class="form-error"></div>`,
+        <label class="field"><span>Thời hạn cho cấp mới</span><input class="input" type="date" id="ed" value="${dateInput(plus3())}"></label><div class="form-error"></div>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="eOk">${ic('up', 'icon-sm')} Chuyển cấp</button>`
     });
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
@@ -1770,7 +1784,7 @@
       if (!r) { err.textContent = 'Nhập lý do chuyển cấp'; return; }
       busy(btn, true, 'Đang chuyển…');
       try {
-        await api('issueEscalate', { id: is.id, to, reason: r, deadline: new Date($('#ed', sh.el).value).toISOString() });
+        await api('issueEscalate', { id: is.id, to, reason: r, deadline: $('#ed', sh.el).value || '' });
         sh.close();
         done((opts.find((u) => u.username === to) || {}).name || '');
       } catch (x) { busy(btn, false); err.textContent = x.message; }
@@ -1800,7 +1814,7 @@
         <div class="field"><span>Hình ảnh hiện có</span><div class="thumbs" id="keepPh"></div></div>
         <div class="field"><span>Thêm ảnh</span><div id="addPh"></div></div>
         <label class="field"><span>Người phụ trách</span><select class="input" name="assignee">${asgOpts.map((u) => `<option value="${esc(u.username)}" ${same(u.name, is.assignee) ? 'selected' : ''}>${esc(u.name)} · ${esc(u.roleLabel)}</option>`).join('')}</select></label>
-        ${open ? `<label class="field"><span>Thời hạn cấp hiện tại (cấp ${is.level})</span><input class="input" type="datetime-local" name="deadline" value="${is.deadline ? localInput(new Date(is.deadline)) : ''}"></label>` : ''}
+        ${open ? `<label class="field"><span>Thời hạn cấp hiện tại (cấp ${is.level})</span><input class="input" type="date" name="deadline" value="${is.deadline ? dateInput(new Date(is.deadline)) : ''}"></label>` : ''}
         <div class="form-error"></div></form>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="eSave">${ic('check', 'icon-sm')} Lưu thay đổi</button>`
     });
@@ -1840,11 +1854,71 @@
       try {
         const newIds = await add.upload('issue');
         const body = { id: is.id, type, title: f.title.value.trim(), detail: f.detail.value.trim(), skus, photos: keep.concat(newIds), assignee: f.assignee.value };
-        if (open && f.deadline && f.deadline.value) body.deadline = new Date(f.deadline.value).toISOString();
+        if (open && f.deadline && f.deadline.value) body.deadline = f.deadline.value;
         await api('issueEdit', body);
         sh.close();
         done();
       } catch (x) { busy(btn, false); err.textContent = x.message; }
+    };
+  }
+  const isImgName = (n) => /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(n || '');
+  function poFilesHTML(files) {
+    if (!files || !files.length) return '<p style="margin:10px 0 0;color:var(--muted);font-size:13px">Không đính kèm file.</p>';
+    const imgs = files.filter((f) => isImgName(f.name) || !f.name), docs = files.filter((f) => f.name && !isImgName(f.name));
+    return `${imgs.length ? `<div class="thumbs" style="margin-top:10px">${imgs.map((f) => `<a href="https://drive.google.com/file/d/${esc(f.id)}/view" target="_blank" rel="noopener"><img src="${imgUrl(f.id, 200)}" alt="${esc(f.name || 'Ảnh PO')}"></a>`).join('')}</div>` : ''}
+      ${docs.map((f) => `<a class="po-file" href="https://drive.google.com/file/d/${esc(f.id)}/view" target="_blank" rel="noopener">${ic('file', 'icon-sm')}<span>${esc(f.name)}</span>${ic('download', 'icon-sm')}</a>`).join('')}`;
+  }
+  // Đã có PO: đính kèm ảnh hoặc file PO (PDF, Excel…), không bắt buộc để đóng vấn đề
+  function openPo(is, done) {
+    let keep = (is.po && is.po.files ? is.po.files : []).slice();
+    const add = [];
+    const sh = openSheet({
+      title: is.po ? 'Cập nhật PO' : 'Đã có PO', sub: esc(is.id) + ' · ' + esc(is.store),
+      body: `<div class="field"><span>File PO hiện có</span><div id="poKeep"></div></div>
+        <div class="field"><span>Đính kèm ảnh hoặc file PO (không bắt buộc)</span>
+          <div class="drop">
+            <label>${ic('camera')}<span>Chụp ảnh</span><input type="file" accept="image/*" capture="environment"></label>
+            <label>${ic('file')}<span>Chọn file</span><input type="file" multiple accept="image/*,application/pdf,.pdf,.xls,.xlsx,.csv,.doc,.docx"></label>
+          </div><div id="poAdd"></div></div>
+        <label class="field"><span>Số PO / ghi chú (không bắt buộc)</span><input class="input" id="poNote" value="${esc(is.po ? is.po.note || '' : '')}" placeholder="VD: PO 4500123456, giao 28/12"></label>
+        <div class="form-error"></div>`,
+      foot: `${is.po ? `<button class="btn btn-ghost btn-danger" id="poDel">Bỏ đánh dấu PO</button>` : `<button class="btn btn-ghost" data-close>Huỷ</button>`}<button class="btn btn-primary" id="poSave">${ic('check', 'icon-sm')} Lưu PO</button>`
+    });
+    const c = $('.sheet-foot [data-close]', sh.el); if (c) c.onclick = () => sh.close();
+    const err = $('.form-error', sh.el);
+    const drawKeep = () => {
+      $('#poKeep', sh.el).innerHTML = keep.length ? keep.map((f) => `<div class="po-file static">${ic('file', 'icon-sm')}<span>${esc(f.name || 'Ảnh PO')}</span><button type="button" data-rm="${esc(f.id)}" aria-label="Bỏ file">${ic('x', 'icon-sm')}</button></div>`).join('') : '<p style="margin:4px 0 0;color:var(--muted);font-size:13px">Chưa có file.</p>';
+      $$('[data-rm]', $('#poKeep', sh.el)).forEach((b) => (b.onclick = () => { keep = keep.filter((f) => f.id !== b.dataset.rm); drawKeep(); }));
+    };
+    const drawAdd = () => {
+      $('#poAdd', sh.el).innerHTML = add.map((f, i) => `<div class="po-file static" data-i="${i}">${ic(f.type.startsWith('image/') ? 'image' : 'file', 'icon-sm')}<span>${esc(f.name)} <small>${fmtSize(f.size)}</small></span><button type="button" data-rmn="${i}" aria-label="Bỏ file">${ic('x', 'icon-sm')}</button><i class="bar"></i></div>`).join('');
+      $$('[data-rmn]', $('#poAdd', sh.el)).forEach((b) => (b.onclick = () => { add.splice(Number(b.dataset.rmn), 1); drawAdd(); }));
+    };
+    if (!is.po) $('#poKeep', sh.el).closest('.field').remove(); else drawKeep();
+    $$('.drop input', sh.el).forEach((inp) => (inp.onchange = () => {
+      Array.from(inp.files).forEach((f) => { if (keep.length + add.length < 10) add.push(f); });
+      inp.value = ''; buzz(8); drawAdd();
+    }));
+    $('#poSave', sh.el).onclick = async (e) => {
+      const btn = e.currentTarget;
+      err.textContent = '';
+      busy(btn, true, add.length ? 'Đang tải file…' : 'Đang lưu…');
+      try {
+        const files = [];
+        for (let i = 0; i < add.length; i++) {
+          const f = add[i], bar = $(`#poAdd [data-i="${i}"] .bar`, sh.el);
+          const r = await uploadImage(f, { purpose: 'issue', tag: 'po' }, (p) => { if (bar) bar.style.width = Math.round(p * 100) + '%'; });
+          files.push({ id: r.fileId, name: f.name || ('PO_' + (i + 1)) });
+        }
+        await api('issuePo', { id: is.id, files, keep: keep.map((f) => f.id), note: $('#poNote', sh.el).value.trim() });
+        sh.close();
+        done(is.po ? 'Đã cập nhật PO' : 'Đã đánh dấu có PO');
+      } catch (x) { busy(btn, false); err.textContent = x.message; }
+    };
+    const del = $('#poDel', sh.el);
+    if (del) del.onclick = async () => {
+      busy(del, true, 'Đang bỏ…');
+      try { await api('issuePo', { id: is.id, remove: true }); sh.close(); done('Đã bỏ đánh dấu PO'); } catch (x) { busy(del, false); err.textContent = x.message; }
     };
   }
   function openDeleteIssue(is, done) {
@@ -2003,7 +2077,7 @@
         'Mã issue': is.id, 'Thời gian tạo': fmtDT(first.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
         'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
         'Chi tiết': is.detail, 'Người tạo': is.creator, 'Người phụ trách': is.assignee || first.assignee,
-        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline),
+        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
         'Trạng thái': is.status, 'Thời gian đóng': fmtDT(cur.closedAt),
         'Số lần chuyển cấp': is.levels.length - 1, 'Lịch sử chuyển cấp': hist, 'Người được thông báo': is.followers.join(', ')
       };

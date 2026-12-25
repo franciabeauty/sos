@@ -82,9 +82,9 @@
     const opts = open ? optsOf(is) : [];
     return Object.assign({}, is, {
       level: cur.level, assignee: cur.assignee, holder, deadline: cur.deadline, status: open ? (overdue ? 'Trễ hạn' : 'Mở') : 'Đóng', closedAt: cur.closedAt || '',
-      overdue, skus: is.skus || (is.sku ? [{ id: is.sku, name: is.skuName }] : []),
+      overdue, po: is.po || null, skus: is.skus || (is.sku ? [{ id: is.sku, name: is.skuName }] : []),
       levels: is.levels.map((L) => Object.assign({ evidence: [], escBy: '', escReason: '', escTo: '', note: '', closedAt: '' }, L)),
-      can: { escalate: open && meHolder && opts.length > 0, close: open && (same(cur.assignee, me.name) || is.levels.some((L) => same(L.escTo, me.name))), follow: true, comment: true, delete: same(is.creator, me.name), edit: same(is.creator, me.name) || GROUP[me.role] === 'full' },
+      can: { escalate: open && meHolder && opts.length > 0, close: open && (same(cur.assignee, me.name) || is.levels.some((L) => same(L.escTo, me.name))), follow: true, comment: true, delete: same(is.creator, me.name), po: true, edit: same(is.creator, me.name) || GROUP[me.role] === 'full' },
       escalateOptions: meHolder ? opts.map((u) => ({ username: u.username, name: u.name, roleLabel: LABEL[u.role] })) : []
     });
   };
@@ -164,6 +164,11 @@
       if (!is) return no('Không tìm thấy vấn đề');
       const cur = is.levels[is.levels.length - 1];
       const log = (action, content) => is.logs.push({ at: new Date().toISOString(), level: cur.level, who: me.name, action, content });
+      if (a === 'issuePo') {
+        if (b.remove) is.po = null;
+        else { const keep = (is.po && is.po.files || []).filter((f) => (b.keep || []).includes(f.id)); is.po = { files: keep.concat(b.files || []), at: new Date().toISOString(), by: me.name, note: b.note || '' }; }
+        return ok(out(is));
+      }
       if (a === 'issueEdit') {
         if (!(same(is.creator, me.name) || GROUP[me.role] === 'full')) return no('Chỉ người tạo, Admin hoặc KAM được sửa vấn đề');
         if (!b.title) return no('Nhập tên vấn đề');

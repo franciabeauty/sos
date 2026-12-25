@@ -1,5 +1,5 @@
 // SOS service worker: lưu sẵn khung app để mở nhanh, dữ liệu luôn lấy từ máy chủ
-const CACHE = 'sos-v23';
+const CACHE = 'sos-v24';
 const SHELL = ['./', 'index.html', 'styles.css?v=5', 'app.js?v=5', 'config.js?v=5', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

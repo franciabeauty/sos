@@ -377,7 +377,7 @@ textarea.input { height: auto; min-height: 88px; padding: 12px 16px; resize: ver
 .log .lb small { color: var(--muted); font-size: 11.5px; }
 .log .lb p { margin: 3px 0 0; white-space: pre-wrap; word-break: break-word; }
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
-.thumbs button { width: 72px; height: 72px; border-radius: 12px; overflow: hidden; background: #eee; }
+.thumbs button, .thumbs a { width: 72px; height: 72px; border-radius: 12px; overflow: hidden; background: #eee; display: block; }
 .thumbs img { width: 100%; height: 100%; object-fit: cover; }
 .comment-box { display: flex; gap: 8px; align-items: flex-end; }
 .comment-box textarea { min-height: 46px; height: 46px; border-radius: 23px; padding: 12px 16px; }
@@ -632,3 +632,14 @@ img.face { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: 
   .menu { width: 280px; min-width: 0; right: auto; left: 236px; top: 120px; transform-origin: top left; }
 }
 .menu.glass { background: rgba(255, 255, 255, .94); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4); }
+
+/* PO */
+.tag.po { display: inline-flex; align-items: center; gap: 4px; color: #0B7C82; background: rgba(12, 185, 193, .14); font-weight: 700; }
+.tag.po .icon-xs { width: 12px; height: 12px; }
+.po-card { border-left: 4px solid var(--sky); }
+.po-file { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: rgba(12, 185, 193, .08); color: var(--ink); text-decoration: none; font-size: 13.5px; position: relative; overflow: hidden; }
+.po-file span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.po-file small { color: var(--muted); }
+.po-file button { border: 0; background: none; color: var(--muted); padding: 2px; display: grid; place-items: center; }
+.po-file .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--sky); transition: width .2s; }
+.btn.po-btn { color: #0B7C82; border-color: rgba(12, 185, 193, .45); }

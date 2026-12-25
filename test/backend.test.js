@@ -183,7 +183,7 @@ const g = must(call('issueGet', { id: is1.id }, tHao), 'get');
 ok(g.logs.length >= 6 && g.logs.some(l => l.action === 'Bình luận'), 'logs: ' + g.logs.map(l => l.action).join(','));
 
 // thứ tự sheet + trễ hạn
-const is2 = must(call('issueCreate', { code: 'S003', type: 'Sai giá/CTKM', title: 'Sai giá', assignee: 'phan_ha_my', deadline: new Date(Date.now() - 3600e3).toISOString() }, tLan), 'SS Lan creates overdue issue');
+const is2 = must(call('issueCreate', { code: 'S003', type: 'Sai giá/CTKM', title: 'Sai giá', assignee: 'phan_ha_my', deadline: new Date(Date.now() - 2 * 864e5).toISOString() }, tLan), 'SS Lan creates overdue issue');
 ok(is2.status === 'Trễ hạn' && is2.overdue, 'overdue shows Trễ hạn');
 const IT = M.BOOKS.SM.getSheetByName('Issue tracker');
 const LV = M.BOOKS.SM.getSheetByName('Issue_Levels');
@@ -200,6 +200,26 @@ ok(hc > 0 && rep[1][hc].split('\n').length === 3 && rep[1][hc].startsWith('Cấp
 ok(String(rep[1][11]).includes('drive.google.com/file/d/' + ph.fileId), 'photo link stored');
 freshMemo();
 ok(must(call('bootstrap', {}, tMy), 'my b').badge.myOpen === 1, 'badge counts assignee');
+
+console.log('— PO & date-only deadline');
+{
+  const isP = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Chờ PO', deadline: '2027-01-05' }, tMai), 'create with date');
+  const dl = new Date(isP.deadline);
+  ok(dl.toLocaleString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh' }).startsWith('05/01/2027, 23:59'), 'deadline = end of day VN: ' + dl.toISOString());
+  ok(isP.po === null && isP.can.po === true, 'no PO yet, creator can set PO');
+  bad(call('issuePo', { id: isP.id, files: [] }, tMy), 'other SR cannot set PO', 'quyền');
+  let r = must(call('issuePo', { id: isP.id, files: [{ id: 'x'.repeat(28), name: 'PO_123.pdf' }], note: 'PO 4500123' }, tMai), 'set PO');
+  ok(r.po && r.po.files.length === 1 && r.po.files[0].name === 'PO_123.pdf' && r.po.note === 'PO 4500123' && r.po.by === 'Trần Thị Mai', 'PO stored');
+  r = must(call('issuePo', { id: isP.id, files: [{ id: 'y'.repeat(28), name: 'anh.jpg' }] }, tMai), 'add PO file');
+  ok(r.po.files.length === 2, 'PO files appended');
+  const IT3 = M.BOOKS.SM.getSheetByName('Issue tracker');
+  const ci = IT3.data[0].indexOf('File PO'), pc = IT3.data[0].indexOf('Đã có PO');
+  const row = IT3.data.find(x => x[0] === isP.id);
+  ok(ci > 0 && row[pc] === 'Có' && row[ci].split('\n')[0].startsWith('PO_123.pdf: https://drive.google.com/file/d/'), 'tracker PO columns');
+  r = must(call('issuePo', { id: isP.id, remove: true }, tMai), 'remove PO');
+  ok(r.po === null, 'PO removed');
+  must(call('issueDelete', { id: isP.id, reason: 'Tạo trùng' }, tMai), 'cleanup isP');
+}
 
 console.log('— avatar');
 {
