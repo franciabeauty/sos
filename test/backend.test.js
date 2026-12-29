@@ -5,8 +5,8 @@ const path = require('path');
 const M = require('./gas-mock');
 
 const STORE_HDR = ['Mã điểm bán', 'Tên điểm bán', 'Chuỗi', 'Phân hạng', 'Trạng thái', 'Số nhà, tên đường', 'Phường/Xã', 'Quận/Huyện', 'Tỉnh/Thành', 'Latitude', 'Longitude', 'KAM', 'TOM', 'Cơ chế đặt hàng', 'SS', 'SR / PG Full-Time', 'SR/PG', 'Tuyến thứ', 'Tuần', 'Người liên hệ', 'SĐT liên hệ', 'Chức vụ liên hệ', 'Ghi chú liên hệ', 'Trạng thái liên hệ', 'Ngày cập nhật liên hệ', 'Người cập nhật liên hệ', 'Trạng thái POG'];
-function store(code, name, chain, ss, owner, mcp, kam, days, weeks) {
-  return [code, name, chain, 'B', 'Active', '1 Đường A', 'Phường 1', 'Quận 7', 'Thành phố Hồ Chí Minh', '10.7300000', '106.7200000', kam, kam, 'Tập trung', ss, owner, mcp, days, weeks, '', '', '', '', 'Chưa có', '', '', 'Chưa cập nhật POG'];
+function store(code, name, chain, ss, owner, mcp, kam, days, weeks, order = 'Chuỗi lai') {
+  return [code, name, chain, 'B', 'Active', '1 Đường A', 'Phường 1', 'Quận 7', 'Thành phố Hồ Chí Minh', '10.7300000', '106.7200000', kam, kam, order, ss, owner, mcp, days, weeks, '', '', '', '', 'Chưa có', '', '', 'Chưa cập nhật POG'];
 }
 const POG_HDR = ['Mã điểm bán', 'Mã chuỗi', 'Tên điểm bán', 'Chuỗi', 'SS', 'SR/PG', 'POG Bigen 1', 'POG Bigen 2', 'POG Cleo 1', 'POG Cleo 2', 'Quầy kệ Bigen 1', 'Quầy kệ Bigen 2', 'Quầy kệ Cleo 1', 'Quầy kệ Cleo 2', 'Ảnh gốc (Drive)', 'Tình trạng POG', 'Ghi chú POG'];
 const ISSUE_HDR = ['Mã issue', 'Thời gian tạo', 'Loại vấn đề', 'Tên vấn đề', 'Mã cửa hàng', 'Tên cửa hàng', 'Mã SKU', 'Tên SKU', 'Chi tiết', 'Người phụ trách', 'Người được thông báo', 'Hình ảnh', 'Thời hạn xử lý', 'Đã chuyển cấp?', 'Trạng thái', 'Thời gian đóng', 'Bằng chứng', 'Cấp', 'Chuỗi', 'SS', 'SR', 'Người tạo', 'Người chuyển cấp', 'Lý do chuyển cấp', 'Ghi chú xử lý', 'Cập nhật lúc', 'Chuyển cấp đến'];
@@ -23,7 +23,7 @@ function seed() {
     'Store list': new M.Sheet('Store list', [STORE_HDR,
       store('S001', 'Aeon Test 1', 'Aeon', 'Trần Thị Mai', 'Nguyễn Văn Hào', 'Nguyễn Văn Hào', 'Lê Công Minh', '6', '1,2,3,4,5,6'),
       store('S002', 'Guardian X', 'Guardian', 'Trần Thị Mai', 'Nguyễn Văn Hào_BD,DN', 'Chưa xếp MCP', 'Lê Công Minh', '', ''),
-      store('S003', 'Hasaki Y', 'Hasaki', 'Nguyễn Thị Xuân Lan', 'Phan Hà My', 'Phan Hà My', 'Nguyễn Trí Khánh', '2,4,6', '1,3,5'),
+      store('S003', 'Hasaki Y', 'Hasaki', 'Nguyễn Thị Xuân Lan', 'Phan Hà My', 'Phan Hà My', 'Nguyễn Trí Khánh', '2,4,6', '1,3,5', 'Tập trung'),
       store('S004', 'Coop Z', 'CoopMart, Extra', 'Nguyễn Thị Xuân Lan', 'SR đang tuyển, dự kiến tuyển xong ngày 15/12', '', 'Nguyễn Trí Khánh', '', '')]),
     'Issue tracker': new M.Sheet('Issue tracker', [ISSUE_HDR]),
     'Contact_Log': new M.Sheet('Contact_Log', [['Thời gian', 'Mã', 'Tên', 'Người', 'LH', 'SĐT', 'CV', 'GC']]),
@@ -41,7 +41,7 @@ function seed() {
   });
   M.BOOKS.US = new M.Book({
     'Trang tính1': new M.Sheet('Trang tính1', [USER_HDR, u('admin', 'admin', 'Admin'), u('sd', 'sd', 'Sales Director'), u('kam1', 'kam', 'Lê Công Minh'), u('kam2', 'kam', 'Nguyễn Trí Khánh'),
-      u('ss1.1', 'ss', 'Trần Thị Mai'), u('ss1.2', 'ss', 'Nguyễn Thị Xuân Lan'), u('fin', 'fin', 'Finance'), u('nguyen_van_hao', 'sr', 'Nguyễn Văn Hào'), u('phan_ha_my', 'sr', 'Phan Hà My'), u('phan_ha_my', 'sr', 'Phan Hà My dup', false)])
+      u('ss1.1', 'ss', 'Trần Thị Mai'), u('ss1.2', 'ss', 'Nguyễn Thị Xuân Lan'), u('fin', 'fin', 'Finance'), u('so', 'so_trade', 'SO/Trade'), u('nguyen_van_hao', 'sr', 'Nguyễn Văn Hào'), u('phan_ha_my', 'sr', 'Phan Hà My'), u('phan_ha_my', 'sr', 'Phan Hà My dup', false)])
   });
   new M.DFolder('POG_AnhGoc', 'ROOTFOLDER');
 }
@@ -60,7 +60,7 @@ function freshMemo() { vm.runInContext('MEMO_ = {}; SS_CACHE_ = {};', ctx); }
 
 console.log('— setup');
 const setupOut = ctx.setup();
-ok(/mã hoá mật khẩu: 10/.test(setupOut), 'setup hashes all 10 users with temp (got ' + setupOut.split('\n')[1] + ')');
+ok(/mã hoá mật khẩu: 11/.test(setupOut), 'setup hashes all 11 users with temp (got ' + setupOut.split('\n')[1] + ')');
 const US = M.BOOKS.US.getSheetByName('Trang tính1');
 ok(US.data[1][2] === '' && US.data[1][8].length === 64, 'plaintext cleared + hash stored');
 ok(US.data[0][2] === 'MẬT KHẨU TẠM', 'password column renamed');
@@ -85,7 +85,7 @@ function loginNew(un) {
   x = call('changePassword', { oldPassword: '1234', newPassword: un + '-pw-new' }, x.token).data;
   return x.token;
 }
-const tMai = loginNew('ss1.1'), tLan = loginNew('ss1.2'), tMinh = loginNew('kam1'), tSd = loginNew('sd'), tFin = loginNew('fin'), tMy = loginNew('phan_ha_my'), tAdmin = loginNew('admin');
+const tMai = loginNew('ss1.1'), tLan = loginNew('ss1.2'), tMinh = loginNew('kam1'), tSd = loginNew('sd'), tFin = loginNew('fin'), tMy = loginNew('phan_ha_my'), tAdmin = loginNew('admin'), tSo = loginNew('so');
 
 console.log('— store scope');
 const bHao = must(call('bootstrap', {}, tHao), 'SR bootstrap');
@@ -144,11 +144,12 @@ ok(is1.skus.length === 2 && is1.skus[1].id === 'P2' && is1.skus[1].name === 'Big
 ok( M.BOOKS.SM.getSheetByName('Issue_Levels').data[1][6] === 'P1\nP2', 'multi sku stored one per line');
 ok(must(call('issueGet', { id: is1.id }, tHao), 'SR store sees').id === is1.id, 'SR sees issue of own store without being creator');
 ok(!is1.can.delete === false, 'creator can delete');
-ok(is1.assignee === 'Nguyễn Văn Hào' && is1.level === 1 && is1.status === 'Mở' && is1.holder === 'Nguyễn Văn Hào', 'default assignee = SR, status Mở');
+ok(is1.assignee === 'Trần Thị Mai' && is1.level === 1 && is1.status === 'Mở' && is1.holder === 'Trần Thị Mai', 'PO store auto-assigned to SS');
+is1 = must(call('issueEdit', { id: is1.id, assignee: 'nguyen_van_hao' }, tMai), 'reassign to SR');
 ok(!is1.followers.includes('Admin'), 'admin dropped from followers');
 ok(/^SOS\d{4}-0001$/.test(is1.id), 'issue id ' + is1.id);
 const hv = must(call('issueGet', { id: is1.id }, tHao), 'hao view');
-ok(hv.escalateOptions.length === 1 && hv.escalateOptions[0].name === 'Trần Thị Mai' && hv.can.close && hv.can.escalate, 'SR holder escalates to store SS');
+ok(hv.escalateOptions.length === 1 && hv.escalateOptions[0].name === 'Trần Thị Mai' && !hv.can.close && hv.can.escalate, 'SR holder escalates to store SS');
 ok(hv.can.update === undefined, 'no start/update button');
 const users = must(call('users', {}, tHao), 'users');
 ok(!users.some(x => x.username === 'phan_ha_my') && !users.some(x => x.role === 'admin'), 'user list excludes other SRs and admin');
@@ -161,7 +162,7 @@ bad(call('issueEscalate', { id: is1.id, reason: 'x' }, tMai), 'SS not holder yet
 is1 = must(call('issueEscalate', { id: is1.id, reason: 'Cần SS đặt hàng' }, tHao), 'escalate 1→2');
 ok(is1.level === 2 && is1.assignee === 'Nguyễn Văn Hào' && is1.holder === 'Trần Thị Mai' && is1.status === 'Mở', 'assignee unchanged, holder = SS');
 ok(is1.levels[1].escTo === 'Trần Thị Mai' && is1.levels[1].escBy === 'Nguyễn Văn Hào', 'level 2 records escTo');
-ok(must(call('issueGet', { id: is1.id }, tHao), 'g').can.close === true, 'assignee can still close');
+ok(must(call('issueGet', { id: is1.id }, tHao), 'g').can.close === false, 'SR cannot close');
 bad(call('issueEscalate', { id: is1.id, reason: 'x' }, tHao), 'SR cannot escalate again', 'người đang giữ');
 const mai = must(call('issueGet', { id: is1.id }, tMai), 'mai get');
 ok(mai.can.escalate && mai.escalateOptions.map(x => x.name).sort().join() === 'Lê Công Minh,Nguyễn Trí Khánh', 'SS chooses among 2 KAMs');
@@ -171,35 +172,38 @@ is1 = must(call('issueEscalate', { id: is1.id, reason: 'KAM 2 làm với chuỗi
 ok(is1.holder === 'Nguyễn Trí Khánh' && is1.assignee === 'Nguyễn Văn Hào', 'level 3 = chosen KAM');
 bad(call('issueEscalate', { id: is1.id, reason: 'x' }, tMinh), 'other KAM (not holder) cannot escalate');
 const tKhanh = loginNew('kam2');
-is1 = must(call('issueEscalate', { id: is1.id, reason: 'SD' }, tKhanh), 'escalate 3→4');
+is1 = must(call('issueEscalate', { id: is1.id, reason: 'SD', to: 'sd' }, tKhanh), 'escalate 3→4');
 ok(is1.holder === 'Sales Director' && is1.level === 4, 'level 4 = SD');
 const sdv = must(call('issueGet', { id: is1.id }, tSd), 'sd');
-ok(!sdv.can.escalate && sdv.can.close, 'SD top: no escalate, can close');
+ok(!sdv.can.escalate && !sdv.can.close, 'SD top: no escalate, cannot close');
 bad(call('issueClose', { id: is1.id, evidence: [] }, tSd), 'close needs evidence', 'bằng chứng');
-bad(call('issueClose', { id: is1.id, evidence: [ph.fileId] }, tMinh), 'KAM1 never escalated-to cannot close', 'Chỉ người phụ trách');
+bad(call('issueClose', { id: is1.id, evidence: [ph.fileId] }, tHao), 'SR close blocked', 'Chỉ SS');
+bad(call('issueClose', { id: is1.id, evidence: [ph.fileId] }, tSd), 'SD close blocked', 'Chỉ SS');
 must(call('issueComment', { id: is1.id, text: 'Đã chốt với chuỗi' }, tFin), 'viewer comments');
 is1 = must(call('issueClose', { id: is1.id, evidence: [ph.fileId], note: 'Đã giao hàng' }, tMai), 'SS (escalated-to at level 2) closes');
 { const ia = must(call('issueCreate', { code: 'S001', type: 'Assortment', title: 'Thiếu SKU' }, tMai), 'create assortment');
-  const ca = must(call('issueClose', { id: ia.id, evidence: [], note: 'Đã listing' }, ia.assignee === 'Nguyễn Văn Hào' ? tHao : tMai), 'assortment closes without photo');
+  const ca = must(call('issueClose', { id: ia.id, evidence: [], note: 'Đã listing' }, tMai), 'assortment closes without photo');
   ok(ca.status === 'Đóng', 'assortment closed'); must(call('issueDelete', { id: ia.id, reason: 'Tạo trùng' }, tMai), 'cleanup'); }
 ok(is1.status === 'Đóng' && is1.levels.every(L => L.status === 'Đóng'), 'all levels closed');
 const g = must(call('issueGet', { id: is1.id }, tHao), 'get');
 ok(g.logs.length >= 6 && g.logs.some(l => l.action === 'Bình luận'), 'logs: ' + g.logs.map(l => l.action).join(','));
 
 // thứ tự sheet + trễ hạn
-const is2 = must(call('issueCreate', { code: 'S003', type: 'Sai giá/CTKM', title: 'Sai giá', assignee: 'phan_ha_my', deadline: new Date(Date.now() - 2 * 864e5).toISOString() }, tLan), 'SS Lan creates overdue issue');
-ok(is2.status === 'Trễ hạn' && is2.overdue, 'overdue shows Trễ hạn');
+let is2 = must(call('issueCreate', { code: 'S003', type: 'Sai giá/CTKM', title: 'Sai giá' }, tLan), 'SS Lan creates');
+ok(is2.assignee === 'Nguyễn Trí Khánh', 'central store auto-assigned to its KAM, got ' + is2.assignee);
+is2 = must(call('issueEdit', { id: is2.id, assignee: 'phan_ha_my', deadline: new Date(Date.now() - 2 * 864e5).toISOString() }, tLan), 'make overdue');
+ok(is2.status === 'Mở' && is2.overdue, 'overdue is a flag, status stays Mở');
 const IT = M.BOOKS.SM.getSheetByName('Issue tracker');
 const LV = M.BOOKS.SM.getSheetByName('Issue_Levels');
 ok(LV && LV.hidden, 'levels storage sheet exists and is hidden');
 const order = LV.data.slice(1).filter(r => r[0]).map(r => r[0] + '#' + r[17]);
 ok(order.join() === [is2.id + '#1', is1.id + '#1', is1.id + '#2', is1.id + '#3', is1.id + '#4'].join(), 'levels order: ' + order.join());
-ok(LV.data[1][14] === 'Trễ hạn', 'levels: Trễ hạn on overdue latest row');
+ok(LV.data[1][14] === 'Mở', 'levels: overdue row keeps status Mở');
 ok(LV.data[2][13] === 'Có' && LV.data[2][9] === 'Nguyễn Văn Hào' && LV.data[3][26] === 'Trần Thị Mai', 'levels: escalated row flagged, assignee kept, escTo');
 const rep = IT.data.slice(1).filter(r => r[0]);
 const hc = IT.data[0].indexOf('Lịch sử chuyển cấp');
 ok(rep.length === 2 && rep[0][0] === is2.id && rep[1][0] === is1.id, 'tracker report: 1 row per issue, newest first');
-ok(rep[1][18] === 4 && rep[1][15] === 'Đóng' && rep[1][10] === 'Nguyễn Văn Hào' && rep[1][14] === 'Có (3 lần)' && rep[0][15] === 'Trễ hạn', 'report row: current level, status, assignee kept');
+ok(rep[1][18] === 4 && rep[1][15] === 'Đóng' && rep[1][10] === 'Nguyễn Văn Hào' && rep[1][14] === 'Có (3 lần)' && rep[0][15] === 'Mở' && rep[0][IT.data[0].indexOf('Trễ hạn?')] === 'Có' && rep[1][IT.data[0].indexOf('Trễ hạn?')] === '', 'report row: current level, status, assignee kept');
 ok(IT.data[0].indexOf('PO lúc') < 0 && IT.data[0].indexOf('Đã có PO') > 0, 'tracker has no PO lúc column');
 ok(hc > 0 && rep[1][hc].split('\n').length === 3 && rep[1][hc].startsWith('Cấp 2 ·') && rep[0][hc] === '', 'history column');
 ok(String(rep[1][12]).includes('drive.google.com/file/d/' + ph.fileId), 'photo link stored');
@@ -208,7 +212,9 @@ ok(must(call('bootstrap', {}, tMy), 'my b').badge.myOpen === 1, 'badge counts as
 
 console.log('— PO & date-only deadline');
 {
-  const isP = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Chờ PO', deadline: '2027-01-05' }, tMai), 'create with date');
+  const isP = must(call('issueCreate', { code: 'S001', type: 'Hụt hàng', title: 'Chờ PO' }, tMai), 'create with date');
+  must(call('issueEdit', { id: isP.id, deadline: '2027-01-05' }, tMai), 'set date');
+  isP.deadline = must(call('issueGet', { id: isP.id }, tMai), 'g').deadline;
   const dl = new Date(isP.deadline);
   ok(dl.toLocaleString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh' }).startsWith('05/01/2027, 23:59'), 'deadline = end of day VN: ' + dl.toISOString());
   ok(isP.po === null && isP.can.po === true, 'no PO yet, creator can set PO');
@@ -224,6 +230,56 @@ console.log('— PO & date-only deadline');
   r = must(call('issuePo', { id: isP.id, remove: true }, tMai), 'remove PO');
   ok(r.po === null, 'PO removed');
   must(call('issueDelete', { id: isP.id, reason: 'Tạo trùng' }, tMai), 'cleanup isP');
+}
+
+console.log('— case flow');
+{
+  const vn = (iso) => new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const dl = (t, from) => vn(ctx.autoDeadline_(t, new Date(from + 'T10:00:00+07:00')));
+  ok(dl('Hụt hàng', '2026-12-28') === '01/01/2027, 23:59:00', 'OOS Mon → Fri: ' + dl('Hụt hàng', '2026-12-28'));
+  ok(dl('Hụt hàng', '2026-12-31').startsWith('05/01/2027'), 'OOS Thu → Tue, skips Sunday');
+  ok(dl('Hụt hàng', '2027-01-03').startsWith('07/01/2027'), 'OOS created Sunday → Thu');
+  ok(dl('Khác', '2026-12-31').startsWith('03/01/2027'), 'other types 3 calendar days');
+  const get = (id, t) => must(call('issueGet', { id }, t), 'get');
+  const mk = (over) => must(call('issueCreate', Object.assign({ code: 'S003', type: 'Hụt hàng', title: 'OOS', assignee: 'phan_ha_my', deadline: '2030-01-01' }, over), tLan), 'create').id;
+  const id = mk(), T = M.BOOKS.SM.getSheetByName('Issue tracker');
+  const cell = (i, h) => T.data.find(r => r[0] === i)[T.data[0].indexOf(h)];
+  ok(get(id, tLan).assignee === 'Nguyễn Trí Khánh' && !get(id, tLan).deadline.startsWith('2030'), 'client assignee & deadline ignored');
+  ok(get(id, tLan).status === 'Mở', 'no PO = Mở');
+  bad(call('issuePoDone', { id }, tSo), 'delivered needs PO', 'chưa có PO');
+  bad(call('issuePo', { id, files: [] }, tMy), 'SR of store cannot attach PO', 'không cập nhật');
+  must(call('issuePo', { id, files: [{ id: 'z'.repeat(28), name: 'po.pdf' }] }, tKhanh), 'KAM attaches PO');
+  ok(get(id, tSo).status === 'Có PO đang giao' && cell(id, 'Trạng thái') === 'Có PO đang giao', 'status shipping in app + sheet');
+  bad(call('issuePoDone', { id }, tKhanh), 'KAM cannot mark delivered', 'Chỉ SO/Trade');
+  must(call('issueEdit', { id, deadline: '2026-01-05' }, tLan), 'force overdue');
+  ok(get(id, tLan).status === 'Có PO đang giao' && get(id, tLan).overdue && cell(id, 'Trễ hạn?') === 'Có', 'late + shipping keeps status, flag separate');
+  {
+    // dữ liệu cũ trên sheet: có PO nhưng trạng thái còn Mở/Trễ hạn → tự cập nhật khi mở app
+    const LV9 = M.BOOKS.SM.getSheetByName('Issue_Levels'), rowL = LV9.data.find(r => r[0] === id), si = LV9.data[0].indexOf('Trạng thái');
+    const n0 = LV9.data.filter(r => r[0]).length;
+    rowL[si] = 'Trễ hạn'; T.data.find(r => r[0] === id)[T.data[0].indexOf('Trạng thái')] = 'Trễ hạn';
+    ctx.PropertiesService.getScriptProperties().setProperty('STATUS_V', '');
+    must(call('bootstrap', {}, tLan), 'bootstrap migrates');
+    ok(cell(id, 'Trạng thái') === 'Có PO đang giao' && LV9.data.find(r => r[0] === id)[si] === 'Có PO đang giao', 'old PO case migrated in both sheets');
+    ok(LV9.data.filter(r => r[0]).length === n0, 'migration keeps every row');
+    ok(T.data.slice(1).filter(r => r[0]).every(r => ['Mở', 'Có PO đang giao', 'Đã giao xong PO', 'Đóng'].includes(r[T.data[0].indexOf('Trạng thái')])), 'only 4 statuses in tracker');
+  }
+  for (const [n, t, want] of [['SS', tLan, true], ['KAM chuỗi', tKhanh, true], ['SO/Trade', tSo, true], ['KAM khác', tMinh, false], ['SR', tMy, false], ['SD', tSd, false]]) ok(get(id, t).alert === want, 'late alert ' + n);
+  must(call('issuePoDone', { id }, tSo), 'SO marks delivered');
+  let x = get(id, tLan);
+  ok(x.status === 'Đã giao xong PO' && !x.overdue && !x.alert && x.poDone.by === 'SO/Trade' && cell(id, 'Trạng thái') === 'Đã giao xong PO', 'delivered: no longer late');
+  must(call('issueEscalate', { id, reason: 'thử', to: 'sd' }, tKhanh), 'escalate keeps PO');
+  x = get(id, tLan); ok(x.poDone && x.poDone.at && x.po.at, 'PO dates survive escalation');
+  must(call('issuePoDone', { id, undo: true }, tLan), 'undo'); ok(get(id, tLan).status === 'Có PO đang giao', 'undone');
+  bad(call('issueClose', { id, evidence: [] }, tLan), 'photo required', 'ảnh');
+  must(call('issueClose', { id, evidence: ['p'.repeat(28)] }, tSo), 'close before delivered, by SO/Trade');
+  ok(get(id, tLan).status === 'Đóng' && !get(id, tLan).can.po && cell(id, 'Trạng thái') === 'Đóng', 'closed');
+  const id2 = mk({ type: 'Khác' });
+  bad(call('issuePo', { id: id2, files: [] }, tSo), 'PO only for OOS');
+  const before = get(id2, tLan);
+  const after = must(call('issueEdit', { id: id2, type: 'Hụt hàng', deadline: before.deadline }, tLan), 'type change');
+  ok(after.deadline === ctx.autoDeadline_('Hụt hàng', new Date(before.created)).toISOString(), 'deadline recomputed on type change');
+  [id, id2].forEach((i) => must(call('issueDelete', { id: i, reason: 'Tạo trùng' }, tLan), 'cleanup'));
 }
 
 console.log('— avatar');
@@ -291,7 +347,7 @@ const reset = must(call('adminResetPassword', { username: 'phan_ha_my' }, tAdmin
 bad(call('bootstrap', {}, tMy), 'old token invalid after reset');
 const relog = must(call('login', { username: 'phan_ha_my', password: reset.tempPassword }), 'login with temp');
 ok(relog.user.mustChange, 'temp forces change');
-ok(must(call('adminUsers', {}, tAdmin), 'list').length === 10, 'admin user list');
+ok(must(call('adminUsers', {}, tAdmin), 'list').length === 11, 'admin user list');
 
 console.log('— migration from old multi-row tracker');
 {

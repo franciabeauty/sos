@@ -59,6 +59,13 @@
     d.setMinutes(0, 0, 0);
     return d;
   }
+  // Hạn tự động: hụt hàng 4 ngày không tính Chủ nhật, loại khác 3 ngày (máy chủ tính lại khi lưu)
+  function autoDeadline(type) {
+    const d = new Date();
+    if (type !== 'Hụt hàng') { d.setDate(d.getDate() + 3); return d; }
+    for (let n = 4; n > 0;) { d.setDate(d.getDate() + 1); if (d.getDay() !== 0) n--; }
+    return d;
+  }
   function haversine(a, b) {
     const R = 6371, toR = (x) => (x * Math.PI) / 180;
     const dLat = toR(b.lat - a.lat), dLng = toR(b.lng - a.lng);
@@ -816,7 +823,7 @@
         <div class="cards grid-2 stagger">${list.map((s, i) => storeCard(s, i, true)).join('')}</div>`;
       bindStoreCards(area); bindGeoNotice(area);
       const ri = $('#routeIss', area);
-      if (ri) ri.onclick = () => { const codes = new Set(list.map((s) => s.code)); S.routeIssueCodes = codes; S.issueScope = 'all'; S.issueFilters = { status: ['Mở', 'Trễ hạn'], chain: [], ss: [], sr: [] }; setTab('issues'); };
+      if (ri) ri.onclick = () => { const codes = new Set(list.map((s) => s.code)); S.routeIssueCodes = codes; S.issueScope = 'all'; S.issueFilters = { status: OPEN_ST.slice(), chain: [], ss: [], sr: [] }; setTab('issues'); };
       return;
     }
     if (mode === 'near') {
@@ -1334,23 +1341,31 @@
   }
 
   /* ======================= issues ======================= */
-  const ISSUE_ST = ['Mở', 'Trễ hạn', 'Đóng'];
-  function issueStatus(is) { return is.status === 'Đóng' ? 'Đóng' : is.overdue ? 'Trễ hạn' : 'Mở'; }
+  const OOS = 'Hụt hàng', PO_SHIP = 'Có PO đang giao', PO_DONE = 'Đã giao xong PO';
+  // 4 trạng thái; 2 bước PO chỉ có ở case hụt hàng. Trễ hạn là cờ riêng (is.overdue), không phải trạng thái
+  const ISSUE_ST = ['Mở', PO_SHIP, PO_DONE, 'Đóng'];
+  function issueStatus(is) {
+    if (is.status === 'Đóng') return 'Đóng';
+    return is.type === OOS && is.po ? (is.poDone ? PO_DONE : PO_SHIP) : 'Mở';
+  }
+  const OPEN_ST = ['Mở', PO_SHIP, PO_DONE];
+  // hạn hiển thị: hụt hàng đã giao xong PO thì chỉ còn chờ ảnh, không có hạn
+  const issueDue = (is) => (is.type === OOS && is.poDone ? { text: 'Chờ ảnh để đóng', cls: '', icon: 'camera' } : relDue(is.deadline));
   const isOpenIssue = (is) => is.status !== 'Đóng';
   const issueHolder = (is) => is.holder || is.assignee;
   const isMine = (is) => same(is.assignee, S.user.name) || same(issueHolder(is), S.user.name);
   function statusTag(st) {
-    const m = { 'Mở': 'iris', 'Đang xử lý': 'info', 'Trễ hạn': 'todo', 'Đã chuyển cấp': 'warn', 'Đóng': 'done' };
+    const m = { 'Mở': 'iris', 'Có PO đang giao': 'info', 'Đã giao xong PO': 'warn', 'Đã chuyển cấp': 'warn', 'Đóng': 'done' };
     return `<span class="tag ${m[st] || 'na'}">${esc(st)}</span>`;
   }
-  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Trễ hạn': 'var(--coral)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
+  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Có PO đang giao': 'var(--sky)', 'Đã giao xong PO': 'var(--orange)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
 
   async function loadIssues(force) {
     if (S.issues && !force && !S.issuesStale) return S.issues;
     S.issues = await api('issues');
     S.issuesStale = false;
     try { store.set(LS.issues, JSON.stringify({ u: S.user.username, list: S.issues })); } catch (e) {}
-    S.boot.badge.myOpen = S.issues.filter((i) => isMine(i) && isOpenIssue(i)).length;
+    S.boot.badge.myOpen = S.issues.filter((i) => (isMine(i) && isOpenIssue(i)) || i.alert).length;
     updateBadge();
     return S.issues;
   }
@@ -1388,9 +1403,13 @@
     const open = all.filter(isOpenIssue);
     const late = all.filter((i) => i.overdue);
     const myOpen = mineAll.filter(isOpenIssue);
+    const alerts = all.filter((i) => i.alert);
+    const waitPhoto = all.filter((i) => issueStatus(i) === PO_DONE && i.can.close);
     const f = S.issueFilters;
     let list = S.issueScope === 'mine' ? mineAll : all;
     if (S.routeIssueCodes) list = list.filter((i) => S.routeIssueCodes.has(i.code));
+    if (S.issueLateOnly) list = list.filter((i) => i.overdue);
+    if (S.issueAlertOnly) list = list.filter((i) => i.alert);
     list = list.filter((i) => (!f.status.length || f.status.includes(issueStatus(i))) && (!f.chain.length || f.chain.includes(i.chain)) && (!f.ss.length || f.ss.includes(i.ss)) && (!f.sr.length || f.sr.includes(i.sr)));
     const defs = [['status', 'Trạng thái'], ['chain', 'Chuỗi']].concat(isSR() ? [] : [['ss', 'Sales Sup'], ['sr', 'Sales Rep']]);
     v.innerHTML = `
@@ -1400,10 +1419,12 @@
         <button class="kpi glass press" style="--i:1;--c:var(--sky)" data-k="open"><div class="v num" data-to="${open.length}">0</div><div class="l">Đang mở</div></button>
         <button class="kpi glass press" style="--i:2;--c:var(--coral)" data-k="late"><div class="v num" data-to="${late.length}">0</div><div class="l">Trễ hạn</div></button>
       </div>
+      ${alerts.length ? `<button class="case-alert" data-late>${ic('issue')}<span><b>${alerts.length} case hụt hàng quá hạn giao PO</b>Đã tới hạn mà PO chưa giao xong. Bấm để xem.</span></button>` : ''}
+      ${waitPhoto.length ? `<button class="case-alert ok" data-wait>${ic('camera')}<span><b>${waitPhoto.length} case đã giao xong PO, chờ ảnh</b>Chụp ảnh tại cửa hàng là đóng được.</span></button>` : ''}
       <div class="seg glass"><button data-mode="mine">Giao cho tôi</button><button data-mode="all">Tất cả</button><span class="thumb"></span></div>
       <div class="search issue-search">${ic('search')}<input class="input" id="isq" type="search" placeholder="Tìm theo tên cửa hàng" value="${esc(S.issueQuery || '')}" autocomplete="off"></div>
       <div class="chips">${defs.map(([k, l]) => `<button class="chip ${f[k].length ? 'on' : ''}" data-f="${k}">${l}${f[k].length ? ` <span class="n">${f[k].length}</span>` : ''}</button>`).join('')}
-        ${S.routeIssueCodes ? `<span class="chip on">Tuyến hôm nay</span>` : ''}${Object.values(f).some((x) => x.length) || S.routeIssueCodes ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
+        ${S.routeIssueCodes ? `<span class="chip on">Tuyến hôm nay</span>` : ''}${S.issueLateOnly ? '<span class="chip on">Trễ hạn</span>' : ''}${S.issueAlertOnly ? '<span class="chip on">Quá hạn giao PO</span>' : ''}${Object.values(f).some((x) => x.length) || S.routeIssueCodes || S.issueAlertOnly || S.issueLateOnly ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
       <div class="list-meta"><span id="isCount"></span>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
       <div class="cards stagger" id="isCards"></div>`;
     // tìm theo tên/mã cửa hàng: chỉ vẽ lại danh sách, giữ nguyên ô nhập
@@ -1426,28 +1447,32 @@
     $$('button', seg).forEach((b) => (b.onclick = () => { buzz(5); S.issueScope = b.dataset.mode; drawIssues(); }));
     $$('.kpi', v).forEach((b) => (b.onclick = () => {
       const k = b.dataset.k;
+      S.issueAlertOnly = S.issueLateOnly = false;
       S.issueFilters = { status: [], chain: [], ss: [], sr: [] };
-      if (k === 'mine') { S.issueScope = 'mine'; S.issueFilters.status = ['Mở', 'Trễ hạn']; }
-      if (k === 'open') { S.issueScope = 'all'; S.issueFilters.status = ['Mở', 'Trễ hạn']; }
-      if (k === 'late') { S.issueScope = 'all'; S.issueFilters.status = ['Trễ hạn']; }
+      if (k === 'mine') { S.issueScope = 'mine'; S.issueFilters.status = OPEN_ST.slice(); }
+      if (k === 'open') { S.issueScope = 'all'; S.issueFilters.status = OPEN_ST.slice(); }
+      if (k === 'late') { S.issueScope = 'all'; S.issueLateOnly = true; }
       drawIssues();
     }));
     $$('[data-f]', v).forEach((b) => (b.onclick = () => issueFilterPicker(b.dataset.f, defs.find((d) => d[0] === b.dataset.f)[1])));
     const clr = $('[data-clear]', v);
-    if (clr) clr.onclick = () => { S.issueFilters = { status: [], chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; drawIssues(); };
+    if (clr) clr.onclick = () => { S.issueFilters = { status: [], chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; S.issueAlertOnly = S.issueLateOnly = false; drawIssues(); };
+    const jump = (sel, status, alertOnly) => { const b = $(sel, v); if (b) b.onclick = () => { buzz(5); S.issueScope = 'all'; S.issueFilters = { status, chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; S.issueLateOnly = false; S.issueAlertOnly = alertOnly; drawIssues(); }; };
+    jump('[data-late]', [], true);
+    jump('[data-wait]', [PO_DONE], false);
     const ex = $('#expIssues', v);
     if (ex) ex.onclick = () => exportIssues(shown);
     animateIn(v);
   }
   function issueCard(is, i) {
     const st = issueStatus(is);
-    const due = isOpenIssue(is) ? relDue(is.deadline) : { text: is.status === 'Đóng' ? 'Đóng ' + fmtDT(is.closedAt) : '', cls: '' };
-    return `<button class="issue card" style="--i:${i};--sc:${statusColor(st)}" data-id="${esc(is.id)}">
-      <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}${is.po ? `<span class="tag po">${ic('file', 'icon-xs')} Đã có PO</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
+    const due = isOpenIssue(is) ? issueDue(is) : { text: is.status === 'Đóng' ? 'Đóng ' + fmtDT(is.closedAt) : '', cls: '' };
+    return `<button class="issue card" style="--i:${i};--sc:${is.overdue ? 'var(--coral)' : statusColor(st)}" data-id="${esc(is.id)}">
+      <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
       <div class="t">${esc(is.title)}</div>
       <div class="s">${esc(is.store)} · ${esc(is.chain)}</div>
       <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${face(is.assignee)}</i>${esc(is.assignee)}</span>${is.level > 1 ? `<span class="who" title="Đang giữ ở cấp ${is.level}">${ic('up', 'icon-sm')}<i style="--wc:${personColor(issueHolder(is))}">${esc(initials(issueHolder(is)))}</i>${esc(firstName(issueHolder(is)))}</span>` : ''}
-        ${due.text ? `<span class="due ${due.cls}">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div></button>`;
+        ${due.text ? `<span class="due ${due.cls}">${ic(due.icon || 'clock', 'icon-sm')} ${due.text}</span>` : ''}</div></button>`;
   }
   function issueFilterPicker(key, label) {
     const src = S.issueScope === 'mine' ? S.issues.filter(isMine) : S.issues;
@@ -1474,11 +1499,11 @@
     try { is = await api('issueGet', { id }); } catch (e) { sh.body.innerHTML = `<div class="empty"><b>Không tải được</b>${esc(e.message)}</div>`; return; }
     const draw = () => {
       const st = issueStatus(is);
-      const due = relDue(is.deadline);
+      const due = issueDue(is);
       sh.setTitle(esc(is.title), `${esc(is.id)} · ${esc(is.type)}`);
       const lv = is.levels.map((L, i) => {
         const cur = i === is.levels.length - 1;
-        const ls = is.status === 'Đóng' ? 'Đóng' : cur ? (is.overdue ? 'Trễ hạn' : 'Mở') : 'Đã chuyển cấp';
+        const ls = is.status === 'Đóng' ? 'Đóng' : cur ? issueStatus(is) : 'Đã chuyển cấp';
         const who = L.level > 1 && L.escTo ? L.escTo : L.assignee;
         return `<div class="step ${cur && isOpenIssue(is) ? 'cur' : ''}" style="--dc:${ls === 'Đã chuyển cấp' ? 'var(--orange)' : statusColor(ls)}"><span class="dot">${L.level}</span><div class="bd">
           <b>${esc(who)}</b> ${ls === 'Đã chuyển cấp' ? '<span class="tag warn">Đã chuyển cấp</span>' : statusTag(ls)}
@@ -1491,12 +1516,13 @@
       const actions = [];
       if (is.can.escalate) actions.push(`<button class="btn btn-ghost" data-act="esc">${ic('up', 'icon-sm')} Chuyển cấp</button>`);
       if (is.can.close) actions.push(`<button class="btn btn-mint" data-act="close">${ic('check', 'icon-sm')} Đóng vấn đề</button>`);
-      if (is.can.po && !is.po) actions.push(`<button class="btn btn-ghost po-btn" data-act="po">${ic('file', 'icon-sm')} Đã có PO</button>`);
+      if (is.can.po && !is.po) actions.push(`<button class="btn btn-ghost po-btn" data-act="po">${ic('file', 'icon-sm')} Đính kèm PO</button>`);
+      if (is.can.poDone && is.po && !is.poDone) actions.push(`<button class="btn btn-ghost po-btn" data-act="podone">${ic('check', 'icon-sm')} Đã giao xong PO</button>`);
       if (is.can.edit) actions.push(`<button class="btn btn-ghost" data-act="edit">${ic('edit', 'icon-sm')} Sửa</button>`);
       if (is.can.delete) actions.push(`<button class="btn btn-ghost btn-danger" data-act="del">${ic('trash', 'icon-sm')} Xoá</button>`);
       sh.body.innerHTML = `
         <div class="card" style="padding:14px;margin-bottom:12px">
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${statusTag(st)}<span class="tag warn plain">Cấp ${is.level}</span>${due.text && isOpenIssue(is) ? `<span class="due ${due.cls}" style="margin-left:auto">${ic('clock', 'icon-sm')} ${due.text}</span>` : ''}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${statusTag(st)}<span class="tag warn plain">Cấp ${is.level}</span>${due.text && isOpenIssue(is) ? `<span class="due ${due.cls}" style="margin-left:auto">${ic(due.icon || 'clock', 'icon-sm')} ${due.text}</span>` : ''}</div>
           <dl class="kv" style="padding:12px 0 0">
             <dt>Cửa hàng</dt><dd><a href="#" data-store="${esc(is.code)}">${esc(is.store)}</a><br><small style="color:var(--muted)">${esc(is.chain)} · ${esc(is.code)}</small></dd>
             ${(is.skus && is.skus.length) || is.sku || is.skuName ? `<dt>SKU</dt><dd>${(is.skus && is.skus.length ? is.skus : [{ id: is.sku, name: is.skuName }]).map((x) => `<div><span style="color:var(--muted);font-variant-numeric:tabular-nums">${esc(x.id)}</span> ${esc(x.name)}</div>`).join('')}</dd>` : ''}
@@ -1508,10 +1534,12 @@
           </dl>
           ${is.photos && is.photos.length ? `<div class="thumbs" style="margin-top:12px">${is.photos.map((p, k) => `<button data-ph="${k}"><img src="${imgUrl(p, 200)}" alt="Ảnh vấn đề"></button>`).join('')}</div>` : ''}
         </div>
+        ${is.type === OOS ? `<div class="card po-steps">${ISSUE_ST.map((x, i) => { const at = ISSUE_ST.indexOf(st); return `<div class="${i < at ? 'past' : i === at ? 'now' : ''}"><i></i>${x}</div>`; }).join('')}</div>` : ''}
         ${is.po ? `<div class="card po-card" style="padding:14px;margin-bottom:12px">
-          <div style="display:flex;align-items:center;gap:8px"><span class="tag po">${ic('file', 'icon-xs')} Đã có PO</span><small style="color:var(--muted)">${esc(is.po.by || '')} · ${fmtDT(is.po.at)}</small>${is.can.po ? `<button class="chip" data-act="po" style="margin-left:auto;height:30px">${ic('edit', 'icon-sm')} Cập nhật</button>` : ''}</div>
+          <div style="display:flex;align-items:center;gap:8px"><span class="tag po">${ic('file', 'icon-xs')} ${is.poDone ? PO_DONE : is.type === OOS ? PO_SHIP : 'Đã có PO'}</span><small style="color:var(--muted)">${esc(is.po.by || '')} · ${fmtDT(is.po.at)}</small>${is.can.po ? `<button class="chip" data-act="po" style="margin-left:auto;height:30px">${ic('edit', 'icon-sm')} Cập nhật</button>` : ''}</div>
           ${is.po.note ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(is.po.note)}</p>` : ''}
           ${poFilesHTML(is.po.files)}
+          ${is.poDone ? `<p class="po-done">Giao xong ${fmtDT(is.poDone.at)} · ${esc(is.poDone.by || '')}${is.can.poDone ? ' <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
         </div>` : ''}
         ${actions.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${actions.join('')}</div>` : ''}
         <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
@@ -1575,6 +1603,11 @@
       if (a === 'close') openCloseIssue(is, () => refresh('Đã đóng vấn đề', 'party'));
       if (a === 'edit') openIssueEdit(is, () => refresh('Đã lưu thay đổi'));
       if (a === 'po') openPo(is, (msg) => refresh(msg));
+      if (a === 'podone' || a === 'poundo') {
+        const undo = a === 'poundo';
+        busy(btn, true, 'Đang lưu…');
+        try { await api('issuePoDone', { id: is.id, undo }); await refresh(undo ? 'Đã bỏ đánh dấu giao xong' : 'Đã giao xong PO, chờ ảnh để đóng'); } catch (e) { busy(btn, false); toast(e.message, 'err'); }
+      }
       if (a === 'del') openDeleteIssue(is, () => {
         sh.close();
         toast('Đã xoá ' + is.id);
@@ -1678,40 +1711,63 @@
       title: 'Báo vấn đề',
       wide: true,
       body: `<form id="icf" novalidate>
-        <div class="field"><span>Cửa hàng</span><button type="button" class="input" id="pickStore" style="text-align:left;display:flex;align-items:center;gap:8px">${store ? esc(store.name) : '<span style="color:var(--muted)">Chọn cửa hàng</span>'}</button></div>
+        <div class="field" data-need="store"><span>Cửa hàng</span><button type="button" class="input" id="pickStore" style="text-align:left;display:flex;align-items:center;gap:8px">${store ? esc(store.name) : '<span style="color:var(--muted)">Chọn cửa hàng</span>'}</button></div>
+        <div id="dupBox"></div>
+        <div class="field" data-need="sku"><span>Sản phẩm liên quan (chọn được nhiều)</span><button type="button" class="input" id="pickSku" style="text-align:left;display:flex;align-items:center;gap:8px"><span style="color:var(--muted)">Chọn sản phẩm</span></button><div class="sku-chips" id="skuChips"></div></div>
         <div class="field"><span>Loại vấn đề</span><div class="radio-row" id="types">${types.map((t, i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
-        <label class="field"><span>Tên vấn đề</span><input class="input" name="title" placeholder="VD: Hết hàng Bigen Speedy 4"></label>
-        <div class="field"><span>Sản phẩm liên quan (không bắt buộc, chọn được nhiều)</span><button type="button" class="input" id="pickSku" style="text-align:left;display:flex;align-items:center;gap:8px"><span style="color:var(--muted)">Chọn sản phẩm</span></button><div class="sku-chips" id="skuChips"></div></div>
+        <label class="field" data-need="title"><span>Tên vấn đề</span><input class="input" name="title" placeholder="VD: Hết hàng Bigen Speedy 4"></label>
         <label class="field"><span>Chi tiết</span><textarea class="input" name="detail" placeholder="Mô tả tình trạng, số lượng, đã trao đổi với ai…"></textarea></label>
         <div class="field"><span>Hình ảnh</span><div id="iphotos"></div></div>
-        <label class="field"><span>Người phụ trách</span><select class="input" name="assignee" id="asg"></select></label>
         <div class="field"><span>Người được thông báo</span><button type="button" class="input" id="pickF" style="text-align:left">${'<span style="color:var(--muted)">Chọn người</span>'}</button></div>
-        <label class="field"><span>Thời hạn xử lý</span><input class="input" type="date" name="deadline" value="${dateInput(plus3())}"></label>
+        <div class="field"><span>App tự giao và đặt hạn</span><div class="auto-box" id="autoBox"></div></div>
         <div class="form-error"></div></form>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="iSave">${ic('check', 'icon-sm')} Tạo vấn đề</button>`
     });
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
     const f = $('#icf', sh.el);
     let type = types[0];
-    $$('#types .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); type = b.dataset.t; $$('#types .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); }));
+    $$('#types .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); type = b.dataset.t; $$('#types .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); drawAuto(); drawDup(); }));
     const photos = photoPicker($('#iphotos', sh.el));
+    // xem trước người được giao: non-PO (tập trung) → KAM chuỗi, PO (chuỗi lai) → SS
+    const drawAuto = () => {
+      const box = $('#autoBox', sh.el);
+      if (!store) { box.innerHTML = '<span style="color:var(--muted)">Chọn cửa hàng trước</span>'; return; }
+      const chain = chainFor(store, users), by = (role) => chain.find((u) => u.role === role);
+      const central = norm(store.order) === 'tập trung';
+      const to = central ? by('kam') || by('ss') : by('ss') || by('kam');
+      const dl = autoDeadline(type).toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
+      box.innerHTML = `<div><b>${to ? esc(to.name) + ' · ' + esc(to.roleLabel) : 'Tự động'}</b><small>${central ? 'Store non-PO (chuỗi tập trung)' : store.order ? 'Store PO (chuỗi lai)' : 'Store chưa có cơ chế đặt hàng'}</small></div>
+        <div><b>Hạn ${esc(dl)}</b><small>${type === OOS ? '4 ngày để giao xong PO, không tính Chủ nhật' : '3 ngày từ lúc tạo'}</small></div>`;
+    };
+    // case đang mở của cửa hàng, để bổ sung case cũ thay vì tạo trùng
+    const drawDup = () => {
+      const box = $('#dupBox', sh.el);
+      const list = store && S.issues ? S.issues.filter((i) => String(i.code) === String(store.code) && isOpenIssue(i)) : [];
+      const picked = new Set(skus.map((x) => x.id));
+      const hit = (i) => i.type === type && (!picked.size || !(i.skus || []).length || i.skus.some((x) => picked.has(x.id)));
+      list.sort((a, b) => hit(b) - hit(a));
+      box.innerHTML = list.length ? `<div class="dup-box"><b>Cửa hàng đang có ${list.length} case mở</b><small>Trùng thì mở case cũ để bổ sung, không cần tạo mới.</small>
+        ${list.map((i) => `<button type="button" data-dup="${esc(i.id)}"><span><b>${esc(i.title)}</b><small>${esc(i.type)} · ${esc(i.id)} · ${(i.skus || []).length} SKU</small></span>${hit(i) ? '<span class="tag warn plain">Có thể trùng</span>' : ''}</button>`).join('')}</div>` : '';
+      $$('[data-dup]', box).forEach((b) => (b.onclick = () => { buzz(6); openIssue(b.dataset.dup); }));
+    };
+    const clearNeed = (k) => { const el = $(`[data-need="${k}"]`, sh.el); if (el && el.classList.contains('need')) { el.classList.remove('need'); $('.form-error', sh.el).textContent = ''; } };
+    f.title.oninput = () => clearNeed('title');
     const fillStore = async () => {
       $('#pickStore', sh.el).innerHTML = store ? `<span class="chain-av" style="--cc:${chainColor(store.chain)};width:26px;height:26px;border-radius:8px;font-size:10px">${esc(chainAbbr(store.chain))}</span>${esc(store.name)}` : '<span style="color:var(--muted)">Chọn cửa hàng</span>';
-      const asg = $('#asg', sh.el);
-      const chain = store ? chainFor(store, users) : [];
-      const me = users.find((u) => u.username === S.user.username);
-      const opts = chain.slice();
-      if (me && !opts.some((u) => u.username === me.username)) opts.push(me);
-      asg.innerHTML = opts.map((u, i) => `<option value="${esc(u.username)}" ${i === 0 ? 'selected' : ''}>${esc(u.name)} · ${esc(u.roleLabel)}</option>`).join('') || '<option value="">Chọn cửa hàng trước</option>';
+      drawAuto(); clearNeed('store');
       skus = []; skuList = []; drawSkus();
+      if (store && !S.issues) loadIssues().then(drawDup).catch(() => {});
       if (store) {
+        const code = store.code;
         try {
-          const d = await getDetail(store.code);
+          const d = await getDetail(code);
+          if (!store || store.code !== code) return;
           skuList = (d.assortment || []).map((x) => (x.sub ? x : Object.assign({}, x, { brand: classify(x.name)[0], sub: classify(x.name)[1] })));
         } catch (e) {}
       }
     };
     const drawSkus = () => {
+      drawDup(); if (skus.length) clearNeed('sku');
       $('#pickSku', sh.el).innerHTML = skus.length ? `${ic('check', 'icon-sm')} Đã chọn ${skus.length} sản phẩm` : '<span style="color:var(--muted)">Chọn sản phẩm</span>';
       $('#skuChips', sh.el).innerHTML = skus.map((x) => `<span class="chip on sku-chip">${esc(x.id)} · ${esc(x.name)}<button type="button" data-rm="${esc(x.id)}" aria-label="Bỏ">${ic('x', 'icon-xs')}</button></span>`).join('');
       $$('#skuChips [data-rm]', sh.el).forEach((b) => (b.onclick = () => { skus = skus.filter((x) => x.id !== b.dataset.rm); drawSkus(); }));
@@ -1730,19 +1786,27 @@
     $('#iSave', sh.el).onclick = async (e) => {
       const btn = e.currentTarget, err = $('.form-error', sh.el);
       err.textContent = '';
-      if (!store) { err.textContent = 'Chọn cửa hàng'; return; }
-      if (!f.title.value.trim()) { err.textContent = 'Nhập tên vấn đề'; f.title.focus(); return; }
+      // báo hết các ô còn thiếu một lần, giữ nguyên phần đã điền
+      const miss = [];
+      if (!store) miss.push(['store', 'cửa hàng']);
+      if (type === OOS && skuList.length && !skus.length) miss.push(['sku', 'sản phẩm bị hụt']);
+      if (!f.title.value.trim()) miss.push(['title', 'tên vấn đề']);
+      $$('[data-need]', sh.el).forEach((x) => x.classList.toggle('need', miss.some((m) => m[0] === x.dataset.need)));
+      if (miss.length) {
+        err.textContent = 'Còn thiếu: ' + miss.map((m) => m[1]).join(', ');
+        $(`[data-need="${miss[0][0]}"]`, sh.el).scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
       busy(btn, true, photos.files.length ? 'Đang tải ảnh…' : 'Đang tạo…');
       try {
         const ids = await photos.upload('issue');
         const r = await api('issueCreate', {
           code: store.code, type, title: f.title.value.trim(), detail: f.detail.value.trim(),
           skus,
-          assignee: f.assignee.value, followers, photos: ids,
-          deadline: f.deadline.value || ''
+          followers, photos: ids
         });
         sh.close();
-        toast('Đã tạo ' + r.id);
+        toast('Đã tạo ' + r.id + ', giao ' + r.assignee);
         burst(btn);
         S.issues = null;
         if (S.tab === 'issues') renderIssues(); else loadIssues(true).catch(() => {});
@@ -1873,7 +1937,7 @@
     let keep = (is.po && is.po.files ? is.po.files : []).slice();
     const add = [];
     const sh = openSheet({
-      title: is.po ? 'Cập nhật PO' : 'Đã có PO', sub: esc(is.id) + ' · ' + esc(is.store),
+      title: is.po ? 'Cập nhật PO' : 'Đính kèm PO', sub: esc(is.id) + ' · ' + esc(is.store),
       body: `<div class="field"><span>File PO hiện có</span><div id="poKeep"></div></div>
         <div class="field"><span>Đính kèm ảnh hoặc file PO (không bắt buộc)</span>
           <div class="drop">
@@ -1912,7 +1976,7 @@
         }
         await api('issuePo', { id: is.id, files, keep: keep.map((f) => f.id), note: $('#poNote', sh.el).value.trim() });
         sh.close();
-        done(is.po ? 'Đã cập nhật PO' : 'Đã đánh dấu có PO');
+        done(is.po ? 'Đã cập nhật PO' : PO_SHIP);
       } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
     const del = $('#poDel', sh.el);
@@ -1948,8 +2012,8 @@
   function openCloseIssue(is, done) {
     const optional = is.type === 'Assortment';
     const sh = openSheet({
-      title: 'Đóng vấn đề', sub: optional ? 'Ảnh bằng chứng không bắt buộc' : 'Cần ít nhất 1 ảnh bằng chứng',
-      body: `<div class="field"><span>Ảnh bằng chứng${optional ? ' (không bắt buộc)' : ''}</span><div id="evp"></div></div>
+      title: 'Đóng vấn đề', sub: optional ? 'Ảnh bằng chứng không bắt buộc' : 'Cần ít nhất 1 ảnh chụp tại cửa hàng',
+      body: `<div class="field"><span>Ảnh tại cửa hàng${optional ? ' (không bắt buộc)' : ''}</span><div id="evp"></div></div>
         <label class="field"><span>Kết quả xử lý</span><textarea class="input" id="cn" placeholder="Đã xử lý thế nào"></textarea></label><div class="form-error"></div>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-mint" id="cOk">${ic('check', 'icon-sm')} Đóng vấn đề</button>`
     });
@@ -1957,7 +2021,7 @@
     const ph = photoPicker($('#evp', sh.el), 4);
     $('#cOk', sh.el).onclick = async (e) => {
       const btn = e.currentTarget, err = $('.form-error', sh.el);
-      if (!ph.files.length && !optional) { err.textContent = 'Thêm ít nhất 1 ảnh bằng chứng'; return; }
+      if (!ph.files.length && !optional) { err.textContent = 'Thêm ít nhất 1 ảnh chụp tại cửa hàng'; return; }
       busy(btn, true, ph.files.length ? 'Đang tải ảnh…' : 'Đang đóng…');
       try {
         const ids = ph.files.length ? await ph.upload('evidence') : [];
@@ -2078,8 +2142,8 @@
         'Mã issue': is.id, 'Thời gian tạo': fmtDT(first.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
         'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
         'Chi tiết': is.detail, 'Người tạo': is.creator, 'Người phụ trách': is.assignee || first.assignee,
-        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
-        'Trạng thái': is.status, 'Thời gian đóng': fmtDT(cur.closedAt),
+        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'Giao xong PO lúc': is.poDone ? fmtDT(is.poDone.at) : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
+        'Trạng thái': issueStatus(is), 'Trễ hạn?': is.overdue ? 'Có' : '', 'Thời gian đóng': fmtDT(cur.closedAt),
         'Số lần chuyển cấp': is.levels.length - 1, 'Lịch sử chuyển cấp': hist, 'Người được thông báo': is.followers.join(', ')
       };
     });

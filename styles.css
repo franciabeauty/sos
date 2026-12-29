@@ -643,3 +643,19 @@ img.face { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: 
 .po-file button { border: 0; background: none; color: var(--muted); padding: 2px; display: grid; place-items: center; }
 .po-file .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--sky); transition: width .2s; }
 .btn.po-btn { color: #0B7C82; border-color: rgba(12, 185, 193, .45); }
+
+/* flow case: cảnh báo, giao tự động, trùng case, các bước PO */
+.case-alert { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 10px; padding: 12px 14px; text-align: left; border: 0; border-radius: var(--r-m); background: var(--coral-soft); color: #A92F1A; font-size: 13px; }
+.case-alert b { display: block; font-size: 14.5px; }
+.case-alert.ok { background: var(--mint-soft); color: #00693C; }
+.auto-box { display: grid; gap: 10px; padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, .6); border: 1px solid var(--line); font-size: 14px; }
+.auto-box small, .dup-box small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.dup-box { margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; background: var(--butter-soft); font-size: 14px; max-height: 260px; overflow-y: auto; }
+.dup-box button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; text-align: left; border: 0; border-radius: 12px; background: #fff; color: var(--ink); font-size: 13.5px; }
+.field.need .input { border-color: var(--coral); box-shadow: 0 0 0 3px var(--coral-soft); }
+.po-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 14px; margin-bottom: 12px; font-size: 12px; line-height: 1.35; color: var(--muted); }
+.po-steps i { display: block; height: 5px; margin-bottom: 7px; border-radius: 3px; background: var(--line); }
+.po-steps .past i { background: var(--mint); }
+.po-steps .now { color: var(--ink); font-weight: 700; }
+.po-steps .now i { background: var(--iris); }
+.po-done { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 0; font-size: 13px; color: #00693C; }

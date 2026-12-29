@@ -12,7 +12,8 @@ var TZ = 'Asia/Ho_Chi_Minh';
 var TOKEN_DAYS = 30;
 var CACHE_TTL = 600;          // 10 phút; trigger warmCache làm mới mỗi 5 phút trong giờ làm việc
 var HASH_ROUNDS = 200;
-var DEFAULT_DEADLINE_DAYS = 3;
+var DEFAULT_DEADLINE_DAYS = 3;  // case thường: 3 ngày kể từ lúc tạo
+var OOS_DEADLINE_DAYS = 4;      // case hụt hàng: 4 ngày để giao xong PO, không tính Chủ nhật
 var CHUNK_BYTES = 8 * 1024 * 1024;
 
 var SH = {
@@ -26,9 +27,11 @@ var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', so_trade: 'full', 
 var ROLE_LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', so_trade: 'SO/Trade', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
 var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
 
-// Trạng thái chỉ còn: Mở, Trễ hạn (tự tính theo hạn của cấp hiện tại), Đóng
-var ST = { OPEN: 'Mở', LATE: 'Trễ hạn', CLOSED: 'Đóng' };
+// 4 trạng thái của case: Mở → Có PO đang giao → Đã giao xong PO → Đóng (2 bước giữa chỉ có ở case hụt hàng).
+// Trễ hạn không phải trạng thái, chỉ là cờ tính theo hạn của cấp hiện tại
+var ST = { OPEN: 'Mở', SHIPPING: 'Có PO đang giao', DELIVERED: 'Đã giao xong PO', CLOSED: 'Đóng' };
 var ISSUE_TYPES = ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Assortment', 'Khác'];
+var OOS_TYPE = 'Hụt hàng';
 var POG_DONE = 'Đã cập nhật POG', POG_TODO = 'Chưa cập nhật POG', POG_NA = 'Không áp dụng POG';
 var CONTACT_DONE = 'Đã cập nhật', CONTACT_NONE = 'Chưa có', CONTACT_REFUSED = 'Không xin được';
 var REFUSE_REASONS = ['Chuỗi không cho cung cấp', 'Cửa hàng trưởng không đồng ý', 'Cửa hàng đang đóng cửa', 'Không gặp được người phụ trách', 'Khác'];
@@ -59,9 +62,10 @@ var IC = {
   status: 'Trạng thái', closedAt: 'Thời gian đóng', evidence: 'Bằng chứng', level: 'Cấp', chain: 'Chuỗi',
   ss: 'SS', sr: 'SR', creator: 'Người tạo', escBy: 'Người chuyển cấp', escReason: 'Lý do chuyển cấp',
   note: 'Ghi chú xử lý', updatedAt: 'Cập nhật lúc', escTo: 'Chuyển cấp đến',
-  po: 'Đã có PO', poFiles: 'File PO', poAt: 'PO lúc', poBy: 'Người cập nhật PO', poNote: 'Ghi chú PO'
+  po: 'Đã có PO', poFiles: 'File PO', poAt: 'PO lúc', poBy: 'Người cập nhật PO', poNote: 'Ghi chú PO',
+  poDone: 'Đã giao xong PO', poDoneAt: 'Giao xong lúc', poDoneBy: 'Người xác nhận giao'
 };
-var PO_COLS = ['po', 'poFiles', 'poAt', 'poBy', 'poNote'];
+var PO_COLS = ['po', 'poFiles', 'poAt', 'poBy', 'poNote', 'poDone', 'poDoneAt', 'poDoneBy'];
 
 /* ============================== ROUTER ============================== */
 
@@ -91,6 +95,7 @@ var ROUTES = {
   issueDelete:        { fn: apiIssueDelete_ },
   issueEdit:          { fn: apiIssueEdit_ },
   issuePo:            { fn: apiIssuePo_ },
+  issuePoDone:        { fn: apiIssuePoDone_ },
   users:              { fn: apiUsers_ },
   adminUsers:         { fn: apiAdminUsers_ },
   adminResetPassword: { fn: apiAdminResetPassword_ }
@@ -541,7 +546,7 @@ function apiUsers_(ctx) {
 /* ============================== STORES ============================== */
 
 function readStores_() {
-  return cached_('stores', function () {
+  return cached_('stores2', function () {
     var v = sheet_('STORE_MASTER', SH.STORES).getDataRange().getDisplayValues();
     var H = headerMap_(v[0]);
     var g = function (r, k) { var c = H[C[k]]; return c === undefined ? '' : str_(r[c]); };
@@ -556,7 +561,7 @@ function readStores_() {
         code: code, name: g(r, 'name'), chain: g(r, 'chain'), tier: g(r, 'tier'), state: g(r, 'state'),
         street: g(r, 'street'), ward: g(r, 'ward'), district: g(r, 'district'), province: g(r, 'province'),
         lat: isFinite(lat) ? lat : null, lng: isFinite(lng) ? lng : null,
-        kam: g(r, 'kam'), ss: g(r, 'ss'), srRaw: g(r, 'owner'), sr: cleanPerson_(g(r, 'owner')), mcp: cleanPerson_(g(r, 'mcp')),
+        kam: g(r, 'kam'), order: g(r, 'order'), ss: g(r, 'ss'), srRaw: g(r, 'owner'), sr: cleanPerson_(g(r, 'owner')), mcp: cleanPerson_(g(r, 'mcp')),
         days: nums_(g(r, 'days')), weeks: nums_(g(r, 'weeks')),
         contact: {
           name: g(r, 'ctName'), phone: g(r, 'ctPhone'), title: g(r, 'ctTitle'), note: g(r, 'ctNote'),
@@ -629,6 +634,7 @@ function decorateStore_(s, pogMap) {
 
 function apiBootstrap_(ctx) {
   var u = ctx.user;
+  migrateStatus_();
   var pogMap = readPog_();
   var stores = readStores_().filter(function (s) { return storeVisible_(u, s); }).map(function (s) {
     var o = decorateStore_(s, pogMap);
@@ -640,7 +646,7 @@ function apiBootstrap_(ctx) {
   allIssues.forEach(function (is) { if (isOpen_(is.current)) openByStore[is.code] = (openByStore[is.code] || 0) + 1; });
   stores.forEach(function (o) { o.issues = openByStore[o.code] || 0; });
   var issues = allIssues.filter(function (is) { return issueVisible_(u, is); });
-  var mine = issues.filter(function (is) { return isOpen_(is.current) && (eqName_(is.current.assignee, u.name) || eqName_(holderName_(is), u.name)); });
+  var mine = issues.filter(function (is) { return isOpen_(is.current) && (eqName_(is.current.assignee, u.name) || eqName_(holderName_(is), u.name) || lateAlert_(u, is)); });
   return {
     user: publicUser_(u),
     today: todayInfo_(),
@@ -653,7 +659,7 @@ function apiBootstrap_(ctx) {
 }
 
 function apiRefresh_() {
-  cacheDel_(['stores', 'pog', 'users', 'assort2', 'ctkm']);
+  cacheDel_(['stores2', 'pog', 'users', 'assort2', 'ctkm']);
   return { ok: true };
 }
 
@@ -785,7 +791,7 @@ function apiUpdateContact_(ctx, req) {
     set('ctName', name); set('ctPhone', phone, true); set('ctTitle', title); set('ctNote', note);
     set('ctStatus', status); set('ctAt', when, true); set('ctBy', u.name);
     sheet_('STORE_MASTER', SH.CONTACT_LOG).appendRow([now, s.code, s.name, u.name, name, phone ? "'" + phone : '', title, note]);
-    cacheDel_(['stores']);
+    cacheDel_(['stores2']);
     log_(u.username, 'updateContact', s.code);
     var o = decorateStore_(s, readPog_());
     o.contact = { name: name, phone: phone, title: title, note: note, status: refused ? 'refused' : 'done', at: when, by: u.name };
@@ -984,7 +990,7 @@ function writePogSlot_(u, s, type, fileId, folder, note) {
       if (str_(sc[j][0]) === String(s.code)) { ss.getRange(j + 1, sH[C.pog] + 1).setValue(POG_DONE); break; }
     }
   }
-  cacheDel_(['pog', 'stores']);
+  cacheDel_(['pog', 'stores2']);
   var p = readPog_()[s.code];
   return { status: p ? p.status : 'done', note: p ? p.note : '', slots: p ? p.slots : {}, photoCount: p ? p.photoCount : 0 };
 }
@@ -1025,7 +1031,8 @@ function rowToLevel_(r, H, rowNo) {
     level: Number(g('level')) || 1, chain: str_(g('chain')), ss: str_(g('ss')), sr: str_(g('sr')), creator: str_(g('creator')),
     escBy: str_(g('escBy')), escReason: str_(g('escReason')), note: str_(g('note')), updatedAt: parseDate_(g('updatedAt')),
     escTo: str_(g('escTo')),
-    po: str_(g('po')), poFiles: poFromCell_(g('poFiles')), poAt: parseDate_(g('poAt')), poBy: str_(g('poBy')), poNote: str_(g('poNote'))
+    po: str_(g('po')), poFiles: poFromCell_(g('poFiles')), poAt: parseDate_(g('poAt')), poBy: str_(g('poBy')), poNote: str_(g('poNote')),
+    poDone: str_(g('poDone')), poDoneAt: parseDate_(g('poDoneAt')), poDoneBy: str_(g('poDoneBy'))
   };
 }
 // File PO: mỗi dòng "tên file: link Drive"
@@ -1065,6 +1072,7 @@ function levelToRow_(L, H, width) {
   put('ss', L.ss); put('sr', L.sr); put('creator', L.creator); put('escBy', L.escBy); put('escReason', L.escReason);
   put('note', L.note); put('updatedAt', L.updatedAt); put('escTo', L.escTo);
   put('po', L.po); put('poFiles', poToCell_(L.poFiles)); put('poAt', L.poAt); put('poBy', L.poBy); put('poNote', L.poNote);
+  put('poDone', L.poDone); put('poDoneAt', L.poDoneAt); put('poDoneBy', L.poDoneBy);
   return r;
 }
 function isOpen_(L) {
@@ -1075,10 +1083,35 @@ function holderName_(is) {
   var cur = is.current;
   return cur.level > 1 && cur.escTo ? cur.escTo : cur.assignee;
 }
+// SS đang quản lý cửa hàng của case (theo Store list hiện tại, hoặc SS ghi trên case)
+function isStoreSs_(u, is) {
+  if (u.role !== 'ss') return false;
+  var s = storeIndex_()[String(is.code)];
+  return eqName_(is.ss, u.name) || (!!s && eqName_(s.ss, u.name));
+}
+// Đóng case: SS quản lý cửa hàng, KAM, SO/Trade
 function canClose_(u, is) {
   if (!isOpen_(is.current)) return false;
-  if (eqName_(is.current.assignee, u.name)) return true;
-  return is.levels.some(function (L) { return L.escTo && eqName_(L.escTo, u.name); });
+  return u.role === 'kam' || u.role === 'so_trade' || isStoreSs_(u, is);
+}
+// Trễ hạn: còn mở và quá hạn. Case hụt hàng đã giao xong PO chỉ còn chờ ảnh nên không tính trễ nữa
+function isLate_(L, now) {
+  if (!isOpen_(L) || !L.deadline) return false;
+  if (L.type === OOS_TYPE && L.poDone) return false;
+  return L.deadline.getTime() < now;
+}
+function caseStatus_(L) {
+  if (!isOpen_(L)) return ST.CLOSED;
+  if (L.type !== OOS_TYPE || !L.po) return ST.OPEN;
+  return L.poDone ? ST.DELIVERED : ST.SHIPPING;
+}
+// Hụt hàng quá hạn giao PO: báo cho SS của cửa hàng, KAM của chuỗi và SO/Trade
+function lateAlert_(u, is) {
+  if (is.type !== OOS_TYPE || !is.overdue) return false;
+  if (u.role === 'so_trade' || isStoreSs_(u, is)) return true;
+  if (u.role !== 'kam') return false;
+  var s = storeIndex_()[String(is.code)];
+  return !s || !s.kam || eqName_(s.kam, u.name);
 }
 function groupIssues_(levels) {
   var by = {}, order = [];
@@ -1095,7 +1128,7 @@ function groupIssues_(levels) {
     return {
       id: id, levels: lv, current: cur, created: first.created, type: first.type, title: first.title, code: first.code,
       store: first.store, chain: first.chain, ss: first.ss, sr: first.sr, creator: first.creator,
-      overdue: isOpen_(cur) && cur.deadline && cur.deadline.getTime() < now
+      overdue: isLate_(cur, now)
     };
   });
 }
@@ -1121,6 +1154,7 @@ function sortLevels_(levels) {
  */
 var HISTORY_COL = 'Lịch sử chuyển cấp';
 var COMMENT_COL = 'Bình luận';
+var LATE_COL = 'Trễ hạn?';
 function levelsSheet_() {
   if (MEMO_.levelsSheet) return MEMO_.levelsSheet;
   var book = book_('STORE_MASTER');
@@ -1169,7 +1203,7 @@ var BRAND_COL = 'Brand';
 function writeTrackerReport_(sorted) {
   var t = issueSheet_();
   if (t.H[IC.poAt] !== undefined) { t.sh.deleteColumn(t.H[IC.poAt] + 1); t = issueSheet_(); }
-  PO_COLS.filter(function (k) { return k !== 'poAt'; }).map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL]).forEach(function (col) {
+  PO_COLS.filter(function (k) { return k !== 'poAt' && k !== 'poDoneAt'; }).map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL, LATE_COL]).forEach(function (col) {
     if (t.H[col] === undefined) {
       t.sh.getRange(1, t.width + 1).setValue(col);
       t = issueSheet_();
@@ -1183,7 +1217,6 @@ function writeTrackerReport_(sorted) {
   }
   var pmap = productMap_();
   var cmts = commentsByIssue_();
-  var now = Date.now();
   var rows = groupIssues_(sorted).map(function (is) {
     var first = is.levels[0], cur = is.current;
     var R = JSON.parse(JSON.stringify(first));
@@ -1192,12 +1225,14 @@ function writeTrackerReport_(sorted) {
     is.levels.forEach(function (L) { (L.followers || []).forEach(function (f) { if (fol.indexOf(f) < 0) fol.push(f); }); });
     R.followers = fol;
     R.po = first.po; R.poFiles = first.poFiles; R.poAt = first.poAt; R.poBy = first.poBy; R.poNote = first.poNote;
+    R.poDone = first.poDone; R.poDoneBy = first.poDoneBy;
     R.deadline = cur.deadline; R.closedAt = cur.closedAt; R.updatedAt = cur.updatedAt || first.updatedAt;
     R.evidence = cur.evidence; R.level = cur.level; R.note = cur.note;
     R.escBy = cur.level > 1 ? cur.escBy : ''; R.escReason = cur.level > 1 ? cur.escReason : ''; R.escTo = cur.level > 1 ? cur.escTo : '';
     R.escalated = cur.level > 1 ? 'Có (' + (cur.level - 1) + ' lần)' : '';
-    R.status = cur.status === ST.CLOSED ? ST.CLOSED : (cur.deadline && cur.deadline.getTime() < now ? ST.LATE : ST.OPEN);
+    R.status = caseStatus_(cur);
     var row = levelToRow_(R, t.H, t.width);
+    row[t.H[LATE_COL]] = is.overdue ? 'Có' : '';
     row[t.H[HISTORY_COL]] = is.levels.slice(1).map(function (L) {
       return 'Cấp ' + L.level + ' · ' + fmt_(L.created, 'dd/MM HH:mm') + ' · ' + (L.escBy || '') + ' → ' + (L.escTo || '') + (L.escReason ? ': ' + L.escReason : '');
     }).join('\n');
@@ -1245,13 +1280,12 @@ function saveIssueLevels_(t, levels) {
   if (!sorted.length) { writeTrackerReport_(sorted); return; }
   var latest = {};
   sorted.forEach(function (L) { if (!latest[L.id] || L.level > latest[L.id].level) latest[L.id] = L; });
-  var now = Date.now();
   var rows = sorted.map(function (L) {
     var out = L;
-    if (L.status !== ST.CLOSED && latest[L.id] === L && L.deadline && L.deadline.getTime() < now) {
+    if (latest[L.id] === L && caseStatus_(L) !== L.status) {
       out = JSON.parse(JSON.stringify(L));
-      ['created', 'deadline', 'closedAt', 'updatedAt'].forEach(function (k) { out[k] = L[k]; });
-      out.status = ST.LATE;
+      ['created', 'deadline', 'closedAt', 'updatedAt', 'poAt', 'poDoneAt'].forEach(function (k) { out[k] = L[k]; });
+      out.status = caseStatus_(L);
     }
     return levelToRow_(out, t.H, t.width);
   });
@@ -1280,9 +1314,14 @@ function srOwnsIssue_(u, is) {
   var s = storeIndex_()[String(is.code)];
   return !!s && (eqName_(s.sr, u.name) || eqName_(s.mcp, u.name));
 }
+// Đính kèm PO: SO/Trade, KAM, SS thấy được case (chỉ case hụt hàng còn mở)
 function canPo_(u, is) {
-  if (canClose_(u, is) || canEditIssue_(u, is) || eqName_(is.current.assignee, u.name)) return true;
-  return u.group === 'ss' && issueVisible_(u, is);
+  if (is.type !== OOS_TYPE || !isOpen_(is.current)) return false;
+  return u.role === 'so_trade' || u.role === 'kam' || (u.role === 'ss' && issueVisible_(u, is));
+}
+// Đánh dấu đã giao xong PO: SO/Trade hoặc SS
+function canPoDone_(u, is) {
+  return canPo_(u, is) && u.role !== 'kam';
 }
 function issueVisible_(u, is) {
   if (u.group === 'full' || u.group === 'viewall') return true;
@@ -1314,10 +1353,12 @@ function issueOut_(u, is) {
     id: is.id, created: iso_(is.created), type: is.type, title: is.title, code: is.code, store: is.store, chain: is.chain,
     ss: is.ss, sr: is.sr, creator: is.creator,
     po: is.levels[0].po ? { files: is.levels[0].poFiles || [], at: iso_(is.levels[0].poAt), by: is.levels[0].poBy, note: is.levels[0].poNote } : null,
+    poDone: is.levels[0].poDone ? { at: iso_(is.levels[0].poDoneAt), by: is.levels[0].poDoneBy } : null,
+    alert: lateAlert_(u, is),
     sku: is.levels[0].sku, skuName: is.levels[0].skuName, skus: splitSkus_(is.levels[0]),
     detail: is.levels[0].detail, photos: is.levels[0].photos, followers: cur.followers,
     level: cur.level, assignee: cur.assignee, holder: holder, deadline: iso_(cur.deadline),
-    status: open ? (is.overdue ? ST.LATE : ST.OPEN) : ST.CLOSED,
+    status: caseStatus_(cur),
     overdue: !!is.overdue, closedAt: iso_(cur.closedAt), updatedAt: iso_(cur.updatedAt), levels: is.levels.map(lv),
     can: {
       escalate: open && meHolder && opts.length > 0,
@@ -1326,6 +1367,7 @@ function issueOut_(u, is) {
       comment: true,
       delete: eqName_(is.creator, u.name),
       po: canPo_(u, is),
+      poDone: canPoDone_(u, is),
       edit: canEditIssue_(u, is)
     },
     escalateOptions: meHolder ? opts.map(function (x) { return { username: x.username, name: x.name, roleLabel: ROLE_LABEL[x.role] || x.role }; }) : []
@@ -1417,6 +1459,26 @@ function nextIssueId_() {
   p.setProperty(key, String(n));
   return 'SOS' + ym + '-' + ('000' + n).slice(-4);
 }
+// Cộng n ngày, bỏ qua Chủ nhật
+function addDaysNoSunday_(d, n) {
+  var out = d;
+  while (n > 0) {
+    out = addDays_(out, 1);
+    if (Utilities.formatDate(out, TZ, 'u') !== '7') n--;
+  }
+  return out;
+}
+// Thời hạn tự động theo loại case, tính từ lúc tạo
+function autoDeadline_(type, from) {
+  return endOfDay_(type === OOS_TYPE ? addDaysNoSunday_(from, OOS_DEADLINE_DAYS) : addDays_(from, DEFAULT_DEADLINE_DAYS));
+}
+// Tự động giao: store non-PO (chuỗi tập trung) → KAM của chuỗi; store PO (chuỗi lai) → SS của cửa hàng
+function autoAssignee_(s, u) {
+  var chain = chainUsers_(s);
+  var pick = function (role) { return chain.filter(function (x) { return x.role === role; })[0]; };
+  var ss = pick('ss'), kam = pick('kam');
+  return (norm_(s.order) === norm_('Tập trung') ? (kam || ss) : (ss || kam)) || u;
+}
 function deadlineFrom_(v) {
   return endOfDay_(v) || endOfDay_(addDays_(new Date(), DEFAULT_DEADLINE_DAYS));
 }
@@ -1432,9 +1494,7 @@ function apiIssueCreate_(ctx, req) {
   var type = str_(req.type), title = str_(req.title);
   if (ISSUE_TYPES.indexOf(type) < 0) throw uerr_('Chọn loại vấn đề');
   if (!title) throw uerr_('Nhập tên vấn đề');
-  var users = usersCached_();
-  var assignee = req.assignee ? findUser_(users, req.assignee) : null;
-  if (!assignee) assignee = chainUsers_(s)[0] || u;
+  var assignee = autoAssignee_(s, u);
   if (assignee.role === 'admin') throw uerr_('Không giao vấn đề cho Admin');
   var followers = namesFromUsernames_(req.followers, u);
   return withLock_(function () {
@@ -1443,7 +1503,7 @@ function apiIssueCreate_(ctx, req) {
     var L = {
       id: nextIssueId_(), created: now, type: type, title: title, code: s.code, store: s.name, sku: skus.map(function (x) { return x.id; }).join('\n'),
       skuName: skus.map(function (x) { return x.name; }).join('\n'), detail: str_(req.detail), assignee: assignee.name, followers: followers,
-      photos: (req.photos || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); }), deadline: deadlineFrom_(req.deadline),
+      photos: (req.photos || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); }), deadline: autoDeadline_(type, now),
       escalated: '', status: ST.OPEN, closedAt: '', evidence: [], level: 1, chain: s.chain, ss: s.ss, sr: s.sr,
       creator: u.name, escBy: '', escReason: '', note: '', updatedAt: now, escTo: ''
     };
@@ -1495,7 +1555,7 @@ function canEditIssue_(u, is) {
 function apiIssueEdit_(ctx, req) {
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     if (!canEditIssue_(u, is)) throw uerr_('Chỉ người tạo, Admin hoặc KAM được sửa vấn đề');
-    var first = is.levels[0], cur = is.current, changes = [];
+    var first = is.levels[0], cur = is.current, changes = [], typeWas = is.levels[0].type;
     var all = levels.filter(function (L) { return L.id === is.id; });
     var setAll = function (k, v) { all.forEach(function (L) { L[k] = v; }); };
     if (req.type !== undefined) {
@@ -1526,8 +1586,13 @@ function apiIssueEdit_(ctx, req) {
       if (a.role === 'admin') throw uerr_('Không giao vấn đề cho Admin');
       if (!eqName_(a.name, first.assignee)) { changes.push('Người phụ trách: ' + first.assignee + ' → ' + a.name); setAll('assignee', a.name); }
     }
-    if (req.deadline) {
-      var d = endOfDay_(req.deadline);
+    // đổi loại qua/lại Hụt hàng mà không tự chỉnh hạn: tính lại hạn theo loại mới
+    var oldDl = cur.deadline ? cur.deadline.getTime() : 0, reqDl = req.deadline ? endOfDay_(req.deadline) : null;
+    if (typeWas !== first.type && (typeWas === OOS_TYPE || first.type === OOS_TYPE) && isOpen_(cur) && cur.level === 1 && first.created && (!reqDl || reqDl.getTime() === oldDl)) {
+      cur.deadline = autoDeadline_(first.type, first.created);
+      changes.push('Thời hạn → ' + fmt_(cur.deadline, 'dd/MM/yyyy'));
+    } else if (req.deadline) {
+      var d = reqDl;
       if (d && isOpen_(cur) && (!cur.deadline || d.getTime() !== cur.deadline.getTime())) { changes.push('Thời hạn cấp ' + cur.level + ' → ' + fmt_(d, 'dd/MM/yyyy')); cur.deadline = d; }
     }
     if (!changes.length) return;
@@ -1536,14 +1601,14 @@ function apiIssueEdit_(ctx, req) {
   });
 }
 
-// Đã có PO: đính kèm file/ảnh PO (không bắt buộc để đóng vấn đề). req.remove = true để bỏ đánh dấu
+// Có PO đang giao: đính kèm file/ảnh PO (không bắt buộc để đóng vấn đề). req.remove = true để bỏ đánh dấu
 function apiIssuePo_(ctx, req) {
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     if (!canPo_(u, is)) throw uerr_('Bạn không cập nhật PO cho vấn đề này được');
     var all = levels.filter(function (L) { return L.id === is.id; });
     var now = new Date();
     if (req.remove) {
-      all.forEach(function (L) { L.po = ''; L.poFiles = []; L.poAt = ''; L.poBy = ''; L.poNote = ''; });
+      all.forEach(function (L) { L.po = ''; L.poFiles = []; L.poAt = ''; L.poBy = ''; L.poNote = ''; L.poDone = ''; L.poDoneAt = ''; L.poDoneBy = ''; });
       is.current.updatedAt = now;
       issueLog_(is.id, is.current.level, u.name, 'Bỏ PO', '');
       return;
@@ -1557,6 +1622,20 @@ function apiIssuePo_(ctx, req) {
     all.forEach(function (L) { L.po = 'Có'; L.poFiles = merged; L.poAt = now; L.poBy = u.name; L.poNote = str_(req.note); });
     is.current.updatedAt = now;
     issueLog_(is.id, is.current.level, u.name, 'Đã có PO', (merged.length ? merged.length + ' file' : 'không đính kèm') + (req.note ? ' · ' + str_(req.note) : ''));
+  });
+}
+
+// Đánh dấu PO đã giao xong (req.undo = true để bỏ). Sau bước này case chỉ còn chờ ảnh tại cửa hàng để đóng
+function apiIssuePoDone_(ctx, req) {
+  return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
+    if (!canPoDone_(u, is)) throw uerr_('Chỉ SO/Trade hoặc SS đánh dấu được đã giao xong PO');
+    if (!is.levels[0].po) throw uerr_('Case chưa có PO');
+    var now = new Date(), done = !req.undo;
+    levels.filter(function (L) { return L.id === is.id; }).forEach(function (L) {
+      L.poDone = done ? 'Có' : ''; L.poDoneAt = done ? now : ''; L.poDoneBy = done ? u.name : '';
+    });
+    is.current.updatedAt = now;
+    issueLog_(is.id, is.current.level, u.name, done ? ST.DELIVERED : 'Bỏ đánh dấu giao xong', done ? 'Chờ ảnh tại cửa hàng để đóng' : '');
   });
 }
 
@@ -1588,6 +1667,7 @@ function apiIssueEscalate_(ctx, req) {
     L.created = now; L.deadline = deadlineFrom_(req.deadline); L.closedAt = ''; L.updatedAt = now;
     L.level = cur.level + 1; L.assignee = first.assignee; L.escTo = to.name; L.status = ST.OPEN; L.escalated = '';
     L.escBy = u.name; L.escReason = reason; L.note = ''; L.evidence = [];
+    L.poAt = cur.poAt; L.poDoneAt = cur.poDoneAt;
     L.photos = first.photos; L.followers = cur.followers.slice();
     issueLog_(is.id, L.level, u.name, 'Chuyển cấp', 'Cấp ' + L.level + ' → ' + to.name + '. Lý do: ' + reason);
     return [L];
@@ -1630,9 +1710,9 @@ function apiIssueClose_(ctx, req) {
   var ev = (req.evidence || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); });
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     var cur = is.current;
-    if (!ev.length && !NO_EVIDENCE_TYPES[is.type]) throw uerr_('Cần ít nhất 1 ảnh bằng chứng để đóng');
+    if (!ev.length && !NO_EVIDENCE_TYPES[is.type]) throw uerr_('Cần ít nhất 1 ảnh chụp tại cửa hàng (bằng chứng) để đóng');
     if (!isOpen_(cur)) throw uerr_('Vấn đề đã đóng');
-    if (!canClose_(u, is)) throw uerr_('Chỉ người phụ trách hoặc người được chuyển cấp đến mới đóng được vấn đề');
+    if (!canClose_(u, is)) throw uerr_('Chỉ SS quản lý cửa hàng, KAM hoặc SO/Trade đóng được vấn đề');
     var now = new Date();
     is.levels.forEach(function (L) { L.status = ST.CLOSED; });
     cur.closedAt = now; cur.evidence = ev; cur.updatedAt = now;
@@ -1731,8 +1811,23 @@ function warmCache() {
   var h = Number(Utilities.formatDate(new Date(), TZ, 'H'));
   if (h < 6 || h >= 22) return;
   MEMO_ = {};
-  cacheDel_(['users', 'stores', 'pog', 'assort2', 'ctkm']);
+  migrateStatus_();
+  cacheDel_(['users', 'stores2', 'pog', 'assort2', 'ctkm']);
   usersCached_(); readStores_(); readPog_(); readAssort_(); readCtkm_();
+}
+/**
+ * Chạy 1 lần sau khi cập nhật bản 4 trạng thái: viết lại Issue_Levels + Issue tracker,
+ * case hụt hàng đang mở đã có PO tự chuyển thành "Có PO đang giao". Tự chạy khi có người mở app.
+ */
+function migrateStatus_() {
+  var p = PropertiesService.getScriptProperties();
+  if (p.getProperty('STATUS_V') === '4') return;
+  withLock_(function () {
+    if (p.getProperty('STATUS_V') === '4') return;
+    var d = loadIssueLevels_();
+    saveIssueLevels_(d.t, d.levels);
+    p.setProperty('STATUS_V', '4');
+  });
 }
 function installWarmTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) {

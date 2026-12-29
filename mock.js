@@ -6,10 +6,10 @@
   const USERS = [
     { username: 'admin', name: 'Admin', role: 'admin' }, { username: 'sd', name: people.sd, role: 'sd' },
     { username: 'kam', name: people.kam, role: 'kam' }, { username: 'ss', name: people.ss, role: 'ss' }, { username: 'ss2', name: people.ss2, role: 'ss' },
-    { username: 'sr', name: people.sr, role: 'sr' }, { username: 'sr2', name: people.sr2, role: 'sr' }, { username: 'fin', name: 'Finance', role: 'fin' }
+    { username: 'sr', name: people.sr, role: 'sr' }, { username: 'sr2', name: people.sr2, role: 'sr' }, { username: 'fin', name: 'Finance', role: 'fin' }, { username: 'so', name: 'SO/Trade', role: 'so_trade' }
   ];
-  const LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
-  const GROUP = { admin: 'full', kam: 'full', sd: 'viewall', fin: 'viewall', ss: 'ss', sr: 'sr' };
+  const LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', so_trade: 'SO/Trade', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
+  const GROUP = { admin: 'full', kam: 'full', so_trade: 'full', sd: 'viewall', fin: 'viewall', ss: 'ss', sr: 'sr' };
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const now = new Date();
@@ -26,7 +26,7 @@
     STORES.push({
       code: String(200100 + i * 7), name: ch + ' ' + names[i % names.length] + (i > 17 ? ' ' + (i % 3 + 1) : ''), chain: ch, tier: 'ABC'[i % 3], state: 'Active',
       street: (10 + i) + ' ' + names[(i + 3) % names.length], ward: 'Phường ' + (i % 12 + 1), district: dd[0], province: 'Thành phố Hồ Chí Minh',
-      lat: dd[1] + (rnd() - 0.5) * 0.03, lng: dd[2] + (rnd() - 0.5) * 0.03, kam: people.kam, ss, sr, srRaw: sr, mcp: sr,
+      lat: dd[1] + (rnd() - 0.5) * 0.03, lng: dd[2] + (rnd() - 0.5) * 0.03, kam: people.kam, order: ['Guardian', 'Hasaki', 'Watson', 'Vinmart'].includes(ch) ? 'Tập trung' : 'Chuỗi lai', ss, sr, srRaw: sr, mcp: sr,
       days: i % 3 === 0 ? [dow] : i % 3 === 1 ? [2, 4, 6] : [3, 5, 7], weeks: [1, 2, 3, 4, 5, 6],
       contact: done ? { name: 'Chị ' + ['Lan', 'Mai', 'Hương', 'Thảo', 'Ngân'][i % 5], phone: '09' + String(10000000 + i * 1234567).slice(0, 8), title: 'Cửa hàng trưởng', note: '', status: 'done', at: '15/12/2026 10:2' + (i % 10), by: sr } : refused ? { name: '', phone: '', title: '', note: 'Không xin được: Chuỗi không cho cung cấp', status: 'refused', at: '16/12/2026 13:41', by: sr } : { name: '', phone: '', title: '', note: '', status: 'none', at: '', by: '' },
       pog: ch === 'Hasaki' ? 'na' : (rnd() < 0.4 ? 'done' : 'todo'), pogNote: ''
@@ -76,15 +76,17 @@
   const out = (is) => {
     const cur = is.levels[is.levels.length - 1];
     const open = cur.status !== 'Đóng';
-    const overdue = open && new Date(cur.deadline) < new Date();
+    const oos = is.type === 'Hụt hàng';
+    const overdue = open && !(oos && is.poDone) && new Date(cur.deadline) < new Date();
+    const role = me.role, mySs = role === 'ss' && same(is.ss, me.name);
     const holder = holderOf(is);
     const meHolder = same(holder, me.name);
     const opts = open ? optsOf(is) : [];
     return Object.assign({}, is, {
-      level: cur.level, assignee: cur.assignee, holder, deadline: cur.deadline, status: open ? (overdue ? 'Trễ hạn' : 'Mở') : 'Đóng', closedAt: cur.closedAt || '',
-      overdue, po: is.po || null, skus: is.skus || (is.sku ? [{ id: is.sku, name: is.skuName }] : []),
+      level: cur.level, assignee: cur.assignee, holder, deadline: cur.deadline, status: open ? (oos && is.po ? (is.poDone ? 'Đã giao xong PO' : 'Có PO đang giao') : 'Mở') : 'Đóng', closedAt: cur.closedAt || '',
+      overdue, po: is.po || null, poDone: is.poDone || null, alert: oos && overdue && (role === 'kam' || role === 'so_trade' || mySs), skus: is.skus || (is.sku ? [{ id: is.sku, name: is.skuName }] : []),
       levels: is.levels.map((L) => Object.assign({ evidence: [], escBy: '', escReason: '', escTo: '', note: '', closedAt: '' }, L)),
-      can: { escalate: open && meHolder && opts.length > 0, close: open && (same(cur.assignee, me.name) || is.levels.some((L) => same(L.escTo, me.name))), follow: true, comment: true, delete: same(is.creator, me.name), po: true, edit: same(is.creator, me.name) || GROUP[me.role] === 'full' },
+      can: { escalate: open && meHolder && opts.length > 0, close: open && (role === 'kam' || role === 'so_trade' || mySs), follow: true, comment: true, delete: same(is.creator, me.name), po: open && oos && ['kam', 'so_trade', 'ss'].includes(role), poDone: open && oos && ['so_trade', 'ss'].includes(role), edit: same(is.creator, me.name) || GROUP[me.role] === 'full' },
       escalateOptions: meHolder ? opts.map((u) => ({ username: u.username, name: u.name, roleLabel: LABEL[u.role] })) : []
     });
   };
@@ -115,7 +117,7 @@
       if (a === 'bootstrap') {
         const cnt = {}; ISSUES.forEach((is) => { if (is.levels[is.levels.length - 1].status !== 'Đóng') cnt[is.code] = (cnt[is.code] || 0) + 1; });
         const vis = STORES.filter(visible).map((s) => Object.assign({}, JSON.parse(JSON.stringify(s)), { canEdit: canEdit(s), issues: cnt[s.code] || 0 }));
-        const mine = ISSUES.filter(issueVisible).map(out).filter((i) => (same(i.assignee, me.name) || same(i.holder, me.name)) && i.status !== 'Đóng');
+        const mine = ISSUES.filter(issueVisible).map(out).filter((i) => (same(i.assignee, me.name) || same(i.holder, me.name) || i.alert) && i.status !== 'Đóng');
         return ok({ user: pub(me), today: { weekday: dow, week, date: iso(now) }, stores: vis, issueTypes: ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Assortment', 'Khác'], deleteReasons: ['Sai thông tin', 'Tạo trùng'], contactTitles: ['Cửa hàng trưởng', 'Phó cửa hàng trưởng', 'Quản lý ngành hàng', 'Nhân viên', 'Khác'], badge: { myOpen: mine.length, myOverdue: mine.filter((i) => i.overdue).length } });
       }
       if (a === 'storeDetail') {
@@ -154,10 +156,11 @@
       if (a === 'issueCreate') {
         if (me.role === 'sr') return no('Sales Rep không được tạo vấn đề. Báo Sales Sup để tạo giúp.');
         const s = STORES.find((x) => x.code === b.code);
-        const asg = USERS.find((u) => u.username === b.assignee) || chainOf(s)[0];
+        const asg = chainOf(s).find((u) => u.role === (s.order === 'Tập trung' ? 'kam' : 'ss'));
+        const dl = new Date(); for (let n = b.type === 'Hụt hàng' ? 4 : 3; n > 0;) { dl.setDate(dl.getDate() + 1); if (b.type !== 'Hụt hàng' || dl.getDay() !== 0) n--; } dl.setHours(23, 59, 0, 0);
         const id = 'SOS2612-' + String(seq++).padStart(4, '0');
         const t = new Date().toISOString();
-        ISSUES.unshift({ id, created: t, type: b.type, title: b.title, code: s.code, store: s.name, chain: s.chain, ss: s.ss, sr: s.sr, creator: me.name, skus: b.skus || [], sku: (b.skus || []).map((x) => x.id).join('\n'), skuName: (b.skus || []).map((x) => x.name).join('\n'), detail: b.detail, photos: b.photos, followers: (b.followers || []).map((un) => USERS.find((u) => u.username === un).name), levels: [{ level: 1, assignee: asg.name, deadline: b.deadline || day(3).toISOString(), status: 'Mở', created: t }], logs: [{ at: t, level: 1, who: me.name, action: 'Tạo', content: b.title + ' → giao ' + asg.name }] });
+        ISSUES.unshift({ id, created: t, type: b.type, title: b.title, code: s.code, store: s.name, chain: s.chain, ss: s.ss, sr: s.sr, creator: me.name, skus: b.skus || [], sku: (b.skus || []).map((x) => x.id).join('\n'), skuName: (b.skus || []).map((x) => x.name).join('\n'), detail: b.detail, photos: b.photos, followers: (b.followers || []).map((un) => USERS.find((u) => u.username === un).name), levels: [{ level: 1, assignee: asg.name, deadline: dl.toISOString(), status: 'Mở', created: t }], logs: [{ at: t, level: 1, who: me.name, action: 'Tạo', content: b.title + ' → giao ' + asg.name }] });
         return ok(out(ISSUES[0]));
       }
       const is = ISSUES.find((x) => x.id === b.id);
@@ -165,10 +168,11 @@
       const cur = is.levels[is.levels.length - 1];
       const log = (action, content) => is.logs.push({ at: new Date().toISOString(), level: cur.level, who: me.name, action, content });
       if (a === 'issuePo') {
-        if (b.remove) is.po = null;
+        if (b.remove) { is.po = null; is.poDone = null; }
         else { const keep = (is.po && is.po.files || []).filter((f) => (b.keep || []).includes(f.id)); is.po = { files: keep.concat(b.files || []), at: new Date().toISOString(), by: me.name, note: b.note || '' }; }
         return ok(out(is));
       }
+      if (a === 'issuePoDone') { if (!is.po) return no('Case chưa có PO'); is.poDone = b.undo ? null : { at: new Date().toISOString(), by: me.name }; log(b.undo ? 'Bỏ đánh dấu giao xong' : 'Đã giao xong PO', ''); return ok(out(is)); }
       if (a === 'issueEdit') {
         if (!(same(is.creator, me.name) || GROUP[me.role] === 'full')) return no('Chỉ người tạo, Admin hoặc KAM được sửa vấn đề');
         if (!b.title) return no('Nhập tên vấn đề');
