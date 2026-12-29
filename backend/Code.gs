@@ -1337,6 +1337,11 @@ function splitSkus_(L) {
   for (var i = 0; i < n; i++) out.push({ id: ids[i] || '', name: names[i] || '' });
   return out;
 }
+// Loại cửa hàng theo cơ chế đặt hàng: Chuỗi lai = PO, Tập trung = non-PO
+function storeType_(is) {
+  var s = storeIndex_()[String(is.code)], o = s ? norm_(s.order) : '';
+  return o === norm_('Chuỗi lai') ? 'PO' : (o === norm_('Tập trung') ? 'non-PO' : '');
+}
 function issueOut_(u, is) {
   var cur = is.current;
   var open = isOpen_(cur);
@@ -1354,7 +1359,7 @@ function issueOut_(u, is) {
     ss: is.ss, sr: is.sr, creator: is.creator,
     po: is.levels[0].po ? { files: is.levels[0].poFiles || [], at: iso_(is.levels[0].poAt), by: is.levels[0].poBy, note: is.levels[0].poNote } : null,
     poDone: is.levels[0].poDone ? { at: iso_(is.levels[0].poDoneAt), by: is.levels[0].poDoneBy } : null,
-    alert: lateAlert_(u, is),
+    alert: lateAlert_(u, is), storeType: storeType_(is),
     sku: is.levels[0].sku, skuName: is.levels[0].skuName, skus: splitSkus_(is.levels[0]),
     detail: is.levels[0].detail, photos: is.levels[0].photos, followers: cur.followers,
     level: cur.level, assignee: cur.assignee, holder: holder, deadline: iso_(cur.deadline),

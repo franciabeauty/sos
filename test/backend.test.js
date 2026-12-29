@@ -284,6 +284,7 @@ console.log('— case flow');
     bad(call('issueCreate', Object.assign({ setAssignee: 'admin' }, base), tLan), 'admin rejected', 'Admin');
     must(call('issueDelete', { id: i3, reason: 'Tạo trùng' }, tLan), 'cleanup');
   }
+  ok(get(id, tLan).storeType === 'non-PO' && is1.storeType === 'PO', 'store type PO / non-PO');
   const id2 = mk({ type: 'Khác' });
   bad(call('issuePo', { id: id2, files: [] }, tSo), 'PO only for OOS');
   const before = get(id2, tLan);

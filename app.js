@@ -112,6 +112,7 @@
     pin: 'M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
     nav: 'M3.5 11l17-7.5-7.5 17-2-7.5z',
     phone: 'M5 3.5h3.5l1.8 4.5-2.3 1.5a11 11 0 0 0 6.5 6.5l1.5-2.3 4.5 1.8V19a2 2 0 0 1-2 2A16.5 16.5 0 0 1 3 5.5a2 2 0 0 1 2-2z',
+    sort: 'M7 4v16M3.5 16.5L7 20l3.5-3.5M13 6h8M13 12h6M13 18h4',
     camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
     image: 'M4 5h16v14H4zM4 15l4.5-4.5 4 4 2.5-2.5L20 17M15.5 9.5h.01',
     x: 'M6 6l12 12M18 6L6 18',
@@ -152,7 +153,7 @@
     filters: { q: '', chain: [], province: [], district: [], ss: [], sr: [] },
     storeLimit: 40,
     geo: null, geoState: 'idle',
-    issues: null, issueScope: 'mine', issueFilters: { status: [], chain: [], ss: [], sr: [] },
+    issues: null, issueScope: 'mine', issueFilters: { status: [], type: [], stype: [], chain: [], ss: [], sr: [] },
     users: null,
     details: {},
     celebrated: {},
@@ -823,7 +824,7 @@
         <div class="cards grid-2 stagger">${list.map((s, i) => storeCard(s, i, true)).join('')}</div>`;
       bindStoreCards(area); bindGeoNotice(area);
       const ri = $('#routeIss', area);
-      if (ri) ri.onclick = () => { const codes = new Set(list.map((s) => s.code)); S.routeIssueCodes = codes; S.issueScope = 'all'; S.issueFilters = { status: OPEN_ST.slice(), chain: [], ss: [], sr: [] }; setTab('issues'); };
+      if (ri) ri.onclick = () => { const codes = new Set(list.map((s) => s.code)); S.routeIssueCodes = codes; S.issueScope = 'all'; S.issueFilters = { status: OPEN_ST.slice(), type: [], stype: [], chain: [], ss: [], sr: [] }; setTab('issues'); };
       return;
     }
     if (mode === 'near') {
@@ -1351,6 +1352,22 @@
   const OPEN_ST = ['Mở', PO_SHIP, PO_DONE];
   // hạn hiển thị: hụt hàng đã giao xong PO thì chỉ còn chờ ảnh, không có hạn
   const issueDue = (is) => (is.type === OOS && is.poDone ? { text: 'Chờ ảnh để đóng', cls: '', icon: 'camera' } : relDue(is.deadline));
+  // loại cửa hàng theo cơ chế đặt hàng: chuỗi lai = PO, tập trung = non-PO
+  const storeType = (is) => {
+    if (is.storeType !== undefined) return is.storeType || 'Chưa rõ';
+    const o = norm((storeByCode(is.code) || {}).order);
+    return o === 'chuỗi lai' ? 'PO' : o === 'tập trung' ? 'non-PO' : 'Chưa rõ';
+  };
+  const issueVal = (is, k) => (k === 'status' ? issueStatus(is) : k === 'stype' ? storeType(is) : is[k]);
+  const ISSUE_SORTS = [['new', 'Mới tạo trước'], ['type', 'Loại case'], ['stype', 'Loại cửa hàng (PO, non-PO)']];
+  const typeRank = (t) => { const i = (S.boot.issueTypes || []).indexOf(t); return i < 0 ? 99 : i; };
+  const stypeRank = (t) => ({ PO: 0, 'non-PO': 1 })[t] ?? 2;
+  function sortIssues(list) {
+    const by = S.issueSort;
+    if (by !== 'type' && by !== 'stype') return list;
+    const rank = by === 'type' ? (i) => typeRank(i.type) : (i) => stypeRank(storeType(i));
+    return list.slice().sort((a, b) => rank(a) - rank(b) || new Date(b.created) - new Date(a.created));
+  }
   const isOpenIssue = (is) => is.status !== 'Đóng';
   const issueHolder = (is) => is.holder || is.assignee;
   const isMine = (is) => same(is.assignee, S.user.name) || same(issueHolder(is), S.user.name);
@@ -1410,10 +1427,11 @@
     if (S.routeIssueCodes) list = list.filter((i) => S.routeIssueCodes.has(i.code));
     if (S.issueLateOnly) list = list.filter((i) => i.overdue);
     if (S.issueAlertOnly) list = list.filter((i) => i.alert);
-    list = list.filter((i) => (!f.status.length || f.status.includes(issueStatus(i))) && (!f.chain.length || f.chain.includes(i.chain)) && (!f.ss.length || f.ss.includes(i.ss)) && (!f.sr.length || f.sr.includes(i.sr)));
-    const defs = [['status', 'Trạng thái'], ['chain', 'Chuỗi']].concat(isSR() ? [] : [['ss', 'Sales Sup'], ['sr', 'Sales Rep']]);
+    list = sortIssues(list.filter((i) => Object.keys(f).every((k) => !f[k].length || f[k].includes(issueVal(i, k)))));
+    const sortName = (ISSUE_SORTS.find((x) => x[0] === S.issueSort) || ISSUE_SORTS[0])[1];
+    const defs = [['status', 'Trạng thái'], ['type', 'Loại case'], ['stype', 'Loại cửa hàng'], ['chain', 'Chuỗi']].concat(isSR() ? [] : [['ss', 'Sales Sup'], ['sr', 'Sales Rep']]);
     v.innerHTML = `
-      <div class="greet"><div><h2>Vấn đề tại cửa hàng</h2><p>Mới tạo hiện trên cùng</p></div></div>
+      <div class="greet"><div><h2>Vấn đề tại cửa hàng</h2><p>${S.issueSort && S.issueSort !== 'new' ? 'Xếp theo ' + sortName.charAt(0).toLowerCase() + sortName.slice(1) : 'Mới tạo hiện trên cùng'}</p></div></div>
       <div class="kpis stagger">
         <button class="kpi glass press" style="--i:0;--c:var(--iris)" data-k="mine"><div class="v num" data-to="${myOpen.length}">0</div><div class="l">Giao cho tôi</div></button>
         <button class="kpi glass press" style="--i:1;--c:var(--sky)" data-k="open"><div class="v num" data-to="${open.length}">0</div><div class="l">Đang mở</div></button>
@@ -1425,7 +1443,7 @@
       <div class="search issue-search">${ic('search')}<input class="input" id="isq" type="search" placeholder="Tìm theo tên cửa hàng" value="${esc(S.issueQuery || '')}" autocomplete="off"></div>
       <div class="chips">${defs.map(([k, l]) => `<button class="chip ${f[k].length ? 'on' : ''}" data-f="${k}">${l}${f[k].length ? ` <span class="n">${f[k].length}</span>` : ''}</button>`).join('')}
         ${S.routeIssueCodes ? `<span class="chip on">Tuyến hôm nay</span>` : ''}${S.issueLateOnly ? '<span class="chip on">Trễ hạn</span>' : ''}${S.issueAlertOnly ? '<span class="chip on">Quá hạn giao PO</span>' : ''}${Object.values(f).some((x) => x.length) || S.routeIssueCodes || S.issueAlertOnly || S.issueLateOnly ? `<button class="chip" data-clear>${ic('x', 'icon-sm')} Bỏ lọc</button>` : ''}</div>
-      <div class="list-meta"><span id="isCount"></span>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
+      <div class="list-meta"><span id="isCount"></span><button class="chip ${S.issueSort && S.issueSort !== 'new' ? 'on' : ''}" id="sortIssues" style="margin-left:auto">${ic('sort', 'icon-sm')} Sắp xếp</button>${S.user.can.export ? `<button class="chip" id="expIssues">${ic('download', 'icon-sm')} Xuất Excel</button>` : ''}</div>
       <div class="cards stagger" id="isCards"></div>`;
     // tìm theo tên/mã cửa hàng: chỉ vẽ lại danh sách, giữ nguyên ô nhập
     let shown = list;
@@ -1448,7 +1466,7 @@
     $$('.kpi', v).forEach((b) => (b.onclick = () => {
       const k = b.dataset.k;
       S.issueAlertOnly = S.issueLateOnly = false;
-      S.issueFilters = { status: [], chain: [], ss: [], sr: [] };
+      S.issueFilters = { status: [], type: [], stype: [], chain: [], ss: [], sr: [] };
       if (k === 'mine') { S.issueScope = 'mine'; S.issueFilters.status = OPEN_ST.slice(); }
       if (k === 'open') { S.issueScope = 'all'; S.issueFilters.status = OPEN_ST.slice(); }
       if (k === 'late') { S.issueScope = 'all'; S.issueLateOnly = true; }
@@ -1456,10 +1474,11 @@
     }));
     $$('[data-f]', v).forEach((b) => (b.onclick = () => issueFilterPicker(b.dataset.f, defs.find((d) => d[0] === b.dataset.f)[1])));
     const clr = $('[data-clear]', v);
-    if (clr) clr.onclick = () => { S.issueFilters = { status: [], chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; S.issueAlertOnly = S.issueLateOnly = false; drawIssues(); };
-    const jump = (sel, status, alertOnly) => { const b = $(sel, v); if (b) b.onclick = () => { buzz(5); S.issueScope = 'all'; S.issueFilters = { status, chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; S.issueLateOnly = false; S.issueAlertOnly = alertOnly; drawIssues(); }; };
+    if (clr) clr.onclick = () => { S.issueFilters = { status: [], type: [], stype: [], chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; S.issueAlertOnly = S.issueLateOnly = false; drawIssues(); };
+    const jump = (sel, status, alertOnly) => { const b = $(sel, v); if (b) b.onclick = () => { buzz(5); S.issueScope = 'all'; S.issueFilters = { status, type: [], stype: [], chain: [], ss: [], sr: [] }; S.routeIssueCodes = null; S.issueLateOnly = false; S.issueAlertOnly = alertOnly; drawIssues(); }; };
     jump('[data-late]', [], true);
     jump('[data-wait]', [PO_DONE], false);
+    $('#sortIssues', v).onclick = issueSortPicker;
     const ex = $('#expIssues', v);
     if (ex) ex.onclick = () => exportIssues(shown);
     animateIn(v);
@@ -1470,13 +1489,18 @@
     return `<button class="issue card" style="--i:${i};--sc:${is.overdue ? 'var(--coral)' : statusColor(st)}" data-id="${esc(is.id)}">
       <div class="r1"><span class="id">${esc(is.id)}</span><span class="tag iris plain">${esc(is.type)}</span>${is.level > 1 ? `<span class="tag warn plain">Cấp ${is.level}</span>` : ''}<span style="margin-left:auto">${fmtDT(is.created)}</span></div>
       <div class="t">${esc(is.title)}</div>
-      <div class="s">${esc(is.store)} · ${esc(is.chain)}</div>
+      <div class="s">${esc(is.store)} · ${esc(is.chain)}${storeType(is) === 'Chưa rõ' ? '' : ' · ' + storeType(is)}</div>
       <div class="r3">${statusTag(st)}<span class="who"><i style="--wc:${personColor(is.assignee)}">${face(is.assignee)}</i>${esc(is.assignee)}</span>${is.level > 1 ? `<span class="who" title="Đang giữ ở cấp ${is.level}">${ic('up', 'icon-sm')}<i style="--wc:${personColor(issueHolder(is))}">${esc(initials(issueHolder(is)))}</i>${esc(firstName(issueHolder(is)))}</span>` : ''}
         ${due.text ? `<span class="due ${due.cls}">${ic(due.icon || 'clock', 'icon-sm')} ${due.text}</span>` : ''}</div></button>`;
   }
+  function issueSortPicker() {
+    const now = S.issueSort || 'new';
+    const sh = openSheet({ title: 'Sắp xếp', body: ISSUE_SORTS.map(([k, l]) => `<button class="pick ${k === now ? 'on' : ''}" data-v="${k}"><span class="box">${ic('check')}</span>${l}</button>`).join('') });
+    $$('.pick', sh.el).forEach((b) => (b.onclick = () => { buzz(5); S.issueSort = b.dataset.v; sh.close(); drawIssues(); }));
+  }
   function issueFilterPicker(key, label) {
     const src = S.issueScope === 'mine' ? S.issues.filter(isMine) : S.issues;
-    const opts = key === 'status' ? ISSUE_ST : uniq(src.map((i) => i[key]));
+    const opts = key === 'status' ? ISSUE_ST : key === 'type' ? S.boot.issueTypes : key === 'stype' ? ['PO', 'non-PO'] : uniq(src.map((i) => i[key]));
     const sel = new Set(S.issueFilters[key]);
     const sh = openSheet({
       title: label,
@@ -2163,7 +2187,7 @@
       const hist = is.levels.slice(1).map((L) => `Cấp ${L.level} · ${fmtDT(L.created)} · ${L.escBy || ''} → ${L.escTo || ''}${L.escReason ? ': ' + L.escReason : ''}`).join('\n');
       return {
         'Mã issue': is.id, 'Thời gian tạo': fmtDT(first.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
-        'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
+        'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'Loại cửa hàng': storeType(is), 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
         'Chi tiết': is.detail, 'Người tạo': is.creator, 'Người phụ trách': is.assignee || first.assignee,
         'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'Giao xong PO lúc': is.poDone ? fmtDT(is.poDone.at) : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
         'Trạng thái': issueStatus(is), 'Trễ hạn?': is.overdue ? 'Có' : '', 'Thời gian đóng': fmtDT(cur.closedAt),
