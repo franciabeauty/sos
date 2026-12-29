@@ -1719,26 +1719,46 @@
         <label class="field"><span>Chi tiết</span><textarea class="input" name="detail" placeholder="Mô tả tình trạng, số lượng, đã trao đổi với ai…"></textarea></label>
         <div class="field"><span>Hình ảnh</span><div id="iphotos"></div></div>
         <div class="field"><span>Người được thông báo</span><button type="button" class="input" id="pickF" style="text-align:left">${'<span style="color:var(--muted)">Chọn người</span>'}</button></div>
-        <div class="field"><span>App tự giao và đặt hạn</span><div class="auto-box" id="autoBox"></div></div>
+<label class="field"><span>Người phụ trách</span><select class="input" name="assignee" id="asg"></select><small class="auto-hint" id="asgHint"></small></label>
+        <label class="field"><span>Thời hạn xử lý</span><input class="input" type="date" name="deadline" id="dl" min="${dateInput(new Date())}"><small class="auto-hint" id="dlHint"></small></label>
         <div class="form-error"></div></form>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="iSave">${ic('check', 'icon-sm')} Tạo vấn đề</button>`
     });
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
     const f = $('#icf', sh.el);
     let type = types[0];
-    $$('#types .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); type = b.dataset.t; $$('#types .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); drawAuto(); drawDup(); }));
+    $$('#types .chip', sh.el).forEach((b) => (b.onclick = () => { buzz(5); type = b.dataset.t; $$('#types .chip', sh.el).forEach((x) => x.classList.toggle('on', x === b)); drawDl(); drawDup(); }));
     const photos = photoPicker($('#iphotos', sh.el));
-    // xem trước người được giao: non-PO (tập trung) → KAM chuỗi, PO (chuỗi lai) → SS
-    const drawAuto = () => {
-      const box = $('#autoBox', sh.el);
-      if (!store) { box.innerHTML = '<span style="color:var(--muted)">Chọn cửa hàng trước</span>'; return; }
-      const chain = chainFor(store, users), by = (role) => chain.find((u) => u.role === role);
-      const central = norm(store.order) === 'tập trung';
-      const to = central ? by('kam') || by('ss') : by('ss') || by('kam');
-      const dl = autoDeadline(type).toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
-      box.innerHTML = `<div><b>${to ? esc(to.name) + ' · ' + esc(to.roleLabel) : 'Tự động'}</b><small>${central ? 'Store non-PO (chuỗi tập trung)' : store.order ? 'Store PO (chuỗi lai)' : 'Store chưa có cơ chế đặt hàng'}</small></div>
-        <div><b>Hạn ${esc(dl)}</b><small>${type === OOS ? '4 ngày để giao xong PO, không tính Chủ nhật' : '3 ngày từ lúc tạo'}</small></div>`;
+    // mặc định: non-PO (tập trung) → KAM chuỗi, PO (chuỗi lai) → SS; hạn theo loại. Người tạo đổi được
+    let asgAuto = '', dlTouched = false;
+    const hint = (el, text, changed, reset) => {
+      el.innerHTML = text + (changed ? ' <button type="button">Về mặc định</button>' : '');
+      const b = $('button', el); if (b) b.onclick = (e) => { e.preventDefault(); buzz(5); reset(); };
     };
+    const drawAsgHint = () => {
+      if (!store) { $('#asgHint', sh.el).textContent = ''; return; }
+      const central = norm(store.order) === 'tập trung', to = users.find((u) => u.username === asgAuto);
+      const why = central ? 'store non-PO, chuỗi tập trung' : store.order ? 'store PO, chuỗi lai' : 'store chưa có cơ chế đặt hàng';
+      hint($('#asgHint', sh.el), `Mặc định: ${to ? esc(to.name) : 'app tự chọn'} (${why})`, f.assignee.value !== asgAuto, () => { f.assignee.value = asgAuto; drawAsgHint(); });
+    };
+    const fillAsg = () => {
+      if (!store) { asgAuto = ''; f.assignee.innerHTML = '<option value="">Chọn cửa hàng trước</option>'; f.assignee.disabled = true; drawAsgHint(); return; }
+      const chain = chainFor(store, users), by = (role) => chain.find((u) => u.role === role);
+      const to = norm(store.order) === 'tập trung' ? by('kam') || by('ss') : by('ss') || by('kam');
+      asgAuto = to ? to.username : '';
+      const opts = chain.concat(users.filter((u) => !chain.some((x) => x.username === u.username)));
+      f.assignee.disabled = false;
+      f.assignee.innerHTML = (to ? '' : '<option value="">App tự chọn</option>') + opts.map((u) => `<option value="${esc(u.username)}">${esc(u.name)} · ${esc(u.roleLabel)}</option>`).join('');
+      f.assignee.value = asgAuto;
+      drawAsgHint();
+    };
+    const drawDl = () => {
+      const def = dateInput(autoDeadline(type));
+      if (!dlTouched) f.deadline.value = def;
+      hint($('#dlHint', sh.el), type === OOS ? 'Mặc định: 4 ngày để giao xong PO, không tính Chủ nhật' : 'Mặc định: 3 ngày từ lúc tạo', f.deadline.value !== def, () => { dlTouched = false; drawDl(); });
+    };
+    f.assignee.onchange = drawAsgHint;
+    f.deadline.onchange = () => { dlTouched = !!f.deadline.value && f.deadline.value !== dateInput(autoDeadline(type)); drawDl(); };
     // case đang mở của cửa hàng, để bổ sung case cũ thay vì tạo trùng
     const drawDup = () => {
       const box = $('#dupBox', sh.el);
@@ -1754,7 +1774,7 @@
     f.title.oninput = () => clearNeed('title');
     const fillStore = async () => {
       $('#pickStore', sh.el).innerHTML = store ? `<span class="chain-av" style="--cc:${chainColor(store.chain)};width:26px;height:26px;border-radius:8px;font-size:10px">${esc(chainAbbr(store.chain))}</span>${esc(store.name)}` : '<span style="color:var(--muted)">Chọn cửa hàng</span>';
-      drawAuto(); clearNeed('store');
+      fillAsg(); drawDl(); clearNeed('store');
       skus = []; skuList = []; drawSkus();
       if (store && !S.issues) loadIssues().then(drawDup).catch(() => {});
       if (store) {
@@ -1803,7 +1823,10 @@
         const r = await api('issueCreate', {
           code: store.code, type, title: f.title.value.trim(), detail: f.detail.value.trim(),
           skus,
-          followers, photos: ids
+          followers, photos: ids,
+          // chỉ gửi khi người tạo đổi khác mặc định, còn lại máy chủ tự tính
+          setAssignee: f.assignee.value && f.assignee.value !== asgAuto ? f.assignee.value : '',
+          setDeadline: dlTouched ? f.deadline.value : ''
         });
         sh.close();
         toast('Đã tạo ' + r.id + ', giao ' + r.assignee);

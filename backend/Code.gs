@@ -1494,7 +1494,17 @@ function apiIssueCreate_(ctx, req) {
   var type = str_(req.type), title = str_(req.title);
   if (ISSUE_TYPES.indexOf(type) < 0) throw uerr_('Chọn loại vấn đề');
   if (!title) throw uerr_('Nhập tên vấn đề');
-  var assignee = autoAssignee_(s, u);
+  // Mặc định theo rule; người tạo đổi được. Chỉ nhận setAssignee/setDeadline (bản app cũ luôn gửi kèm assignee/deadline nên bỏ qua)
+  var assignee = autoAssignee_(s, u), autoName = assignee.name;
+  if (req.setAssignee) {
+    assignee = findUser_(usersCached_(), req.setAssignee);
+    if (!assignee) throw uerr_('Người phụ trách không hợp lệ');
+  }
+  var ownDeadline = null;
+  if (req.setDeadline) {
+    ownDeadline = endOfDay_(req.setDeadline);
+    if (!ownDeadline || ownDeadline.getTime() < Date.now()) throw uerr_('Thời hạn phải từ hôm nay trở đi');
+  }
   if (assignee.role === 'admin') throw uerr_('Không giao vấn đề cho Admin');
   var followers = namesFromUsernames_(req.followers, u);
   return withLock_(function () {
@@ -1503,13 +1513,13 @@ function apiIssueCreate_(ctx, req) {
     var L = {
       id: nextIssueId_(), created: now, type: type, title: title, code: s.code, store: s.name, sku: skus.map(function (x) { return x.id; }).join('\n'),
       skuName: skus.map(function (x) { return x.name; }).join('\n'), detail: str_(req.detail), assignee: assignee.name, followers: followers,
-      photos: (req.photos || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); }), deadline: autoDeadline_(type, now),
+      photos: (req.photos || []).filter(function (x) { return /^[\w-]{20,}$/.test(x); }), deadline: ownDeadline || autoDeadline_(type, now),
       escalated: '', status: ST.OPEN, closedAt: '', evidence: [], level: 1, chain: s.chain, ss: s.ss, sr: s.sr,
       creator: u.name, escBy: '', escReason: '', note: '', updatedAt: now, escTo: ''
     };
     data.levels.push(L);
     saveIssueLevels_(data.t, data.levels);
-    issueLog_(L.id, 1, u.name, 'Tạo', title + ' → giao ' + assignee.name);
+    issueLog_(L.id, 1, u.name, 'Tạo', title + ' → giao ' + assignee.name + (assignee.name !== autoName ? ' (mặc định: ' + autoName + ')' : '') + (ownDeadline ? ' · hạn tự chọn ' + fmt_(ownDeadline, 'dd/MM/yyyy') : ''));
     return issueOut_(u, groupIssues_(data.levels.filter(function (x) { return x.id === L.id; }))[0]);
   });
 }

@@ -156,11 +156,11 @@
       if (a === 'issueCreate') {
         if (me.role === 'sr') return no('Sales Rep không được tạo vấn đề. Báo Sales Sup để tạo giúp.');
         const s = STORES.find((x) => x.code === b.code);
-        const asg = chainOf(s).find((u) => u.role === (s.order === 'Tập trung' ? 'kam' : 'ss'));
+        const asg = USERS.find((u) => u.username === b.setAssignee) || chainOf(s).find((u) => u.role === (s.order === 'Tập trung' ? 'kam' : 'ss'));
         const dl = new Date(); for (let n = b.type === 'Hụt hàng' ? 4 : 3; n > 0;) { dl.setDate(dl.getDate() + 1); if (b.type !== 'Hụt hàng' || dl.getDay() !== 0) n--; } dl.setHours(23, 59, 0, 0);
         const id = 'SOS2612-' + String(seq++).padStart(4, '0');
         const t = new Date().toISOString();
-        ISSUES.unshift({ id, created: t, type: b.type, title: b.title, code: s.code, store: s.name, chain: s.chain, ss: s.ss, sr: s.sr, creator: me.name, skus: b.skus || [], sku: (b.skus || []).map((x) => x.id).join('\n'), skuName: (b.skus || []).map((x) => x.name).join('\n'), detail: b.detail, photos: b.photos, followers: (b.followers || []).map((un) => USERS.find((u) => u.username === un).name), levels: [{ level: 1, assignee: asg.name, deadline: dl.toISOString(), status: 'Mở', created: t }], logs: [{ at: t, level: 1, who: me.name, action: 'Tạo', content: b.title + ' → giao ' + asg.name }] });
+        ISSUES.unshift({ id, created: t, type: b.type, title: b.title, code: s.code, store: s.name, chain: s.chain, ss: s.ss, sr: s.sr, creator: me.name, skus: b.skus || [], sku: (b.skus || []).map((x) => x.id).join('\n'), skuName: (b.skus || []).map((x) => x.name).join('\n'), detail: b.detail, photos: b.photos, followers: (b.followers || []).map((un) => USERS.find((u) => u.username === un).name), levels: [{ level: 1, assignee: asg.name, deadline: b.setDeadline ? new Date(b.setDeadline + 'T23:59:00').toISOString() : dl.toISOString(), status: 'Mở', created: t }], logs: [{ at: t, level: 1, who: me.name, action: 'Tạo', content: b.title + ' → giao ' + asg.name }] });
         return ok(out(ISSUES[0]));
       }
       const is = ISSUES.find((x) => x.id === b.id);

@@ -24,6 +24,8 @@ Lần đầu chạy hàm `setup()` trong trình chỉnh sửa Apps Script, sau �
 
 ## Luồng case
 
+Người phụ trách và thời hạn dưới đây là mặc định app điền sẵn, người tạo đổi được khi tạo hoặc sửa case.
+
 - Giao tự động theo cột "Cơ chế đặt hàng" trong Store list: `Tập trung` (non-PO) → KAM của chuỗi, `Chuỗi lai` (PO) → SS của cửa hàng.
 - Hạn tự động từ lúc tạo: Hụt hàng 4 ngày không tính Chủ nhật, loại khác 3 ngày.
 - 4 trạng thái: Mở → Có PO đang giao (SO/Trade, KAM, SS) → Đã giao xong PO (SO/Trade, SS) → Đóng. Hai bước giữa chỉ có ở case hụt hàng. Trễ hạn là cờ riêng (cột "Trễ hạn?"), không phải trạng thái. Giao xong rồi thì không còn tính trễ hạn.

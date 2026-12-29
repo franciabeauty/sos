@@ -274,6 +274,16 @@ console.log('— case flow');
   bad(call('issueClose', { id, evidence: [] }, tLan), 'photo required', 'ảnh');
   must(call('issueClose', { id, evidence: ['p'.repeat(28)] }, tSo), 'close before delivered, by SO/Trade');
   ok(get(id, tLan).status === 'Đóng' && !get(id, tLan).can.po && cell(id, 'Trạng thái') === 'Đóng', 'closed');
+  {
+    const far = '2099-03-05', i3 = mk({ setAssignee: 'ss1.2', setDeadline: far }), g3 = get(i3, tLan);
+    ok(g3.assignee === 'Nguyễn Thị Xuân Lan' && vn(g3.deadline).startsWith('05/03/2099'), 'creator overrides assignee & deadline');
+    ok(g3.logs.some(l => l.action === 'Tạo' && l.content.includes('mặc định: Nguyễn Trí Khánh') && l.content.includes('hạn tự chọn 05/03/2099')), 'override logged');
+    const base = { code: 'S003', type: 'Khác', title: 'x' };
+    bad(call('issueCreate', Object.assign({ setDeadline: '2020-01-01' }, base), tLan), 'past deadline rejected', 'hôm nay');
+    bad(call('issueCreate', Object.assign({ setAssignee: 'khongco' }, base), tLan), 'unknown assignee rejected', 'không hợp lệ');
+    bad(call('issueCreate', Object.assign({ setAssignee: 'admin' }, base), tLan), 'admin rejected', 'Admin');
+    must(call('issueDelete', { id: i3, reason: 'Tạo trùng' }, tLan), 'cleanup');
+  }
   const id2 = mk({ type: 'Khác' });
   bad(call('issuePo', { id: id2, files: [] }, tSo), 'PO only for OOS');
   const before = get(id2, tLan);

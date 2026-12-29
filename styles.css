@@ -648,8 +648,9 @@ img.face { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: 
 .case-alert { display: flex; align-items: center; gap: 12px; width: 100%; margin: 0 0 10px; padding: 12px 14px; text-align: left; border: 0; border-radius: var(--r-m); background: var(--coral-soft); color: #A92F1A; font-size: 13px; }
 .case-alert b { display: block; font-size: 14.5px; }
 .case-alert.ok { background: var(--mint-soft); color: #00693C; }
-.auto-box { display: grid; gap: 10px; padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, .6); border: 1px solid var(--line); font-size: 14px; }
-.auto-box small, .dup-box small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.auto-hint { display: block; margin: 6px 4px 0; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.auto-hint button { min-height: 32px; padding: 0 6px; border: 0; background: none; color: var(--iris); font: inherit; font-weight: 600; }
+.dup-box small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
 .dup-box { margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; background: var(--butter-soft); font-size: 14px; max-height: 260px; overflow-y: auto; }
 .dup-box button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 12px; text-align: left; border: 0; border-radius: 12px; background: #fff; color: var(--ink); font-size: 13.5px; }
 .field.need .input { border-color: var(--coral); box-shadow: 0 0 0 3px var(--coral-soft); }
