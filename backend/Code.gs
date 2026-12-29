@@ -27,11 +27,12 @@ var ROLE_GROUP = { admin: 'full', kam: 'full', sd: 'viewall', so_trade: 'full', 
 var ROLE_LABEL = { admin: 'Admin', kam: 'KAM', sd: 'Sales Director', so_trade: 'SO/Trade', fin: 'Finance', audit: 'Audit', hr: 'HR', ss: 'Sales Sup', sr: 'Sales Rep' };
 var CHAIN_RANK = { sr: 0, ss: 1, kam: 2, sd: 3 };
 
-// 4 trạng thái của case: Mở → Có PO đang giao → Đã giao xong PO → Đóng (2 bước giữa chỉ có ở case hụt hàng).
+// Trạng thái của case: Mở → Có PO đang giao → (Đã giao xong một phần PO) → Đã giao xong PO → Đóng. Các bước PO chỉ có ở case hụt hàng.
 // Trễ hạn không phải trạng thái, chỉ là cờ tính theo hạn của cấp hiện tại
-var ST = { OPEN: 'Mở', SHIPPING: 'Có PO đang giao', DELIVERED: 'Đã giao xong PO', CLOSED: 'Đóng' };
+var ST = { OPEN: 'Mở', SHIPPING: 'Có PO đang giao', PARTIAL: 'Đã giao xong một phần PO', DELIVERED: 'Đã giao xong PO', CLOSED: 'Đóng' };
 var ISSUE_TYPES = ['Hụt hàng', 'Sai giá/CTKM', 'Hàng date', 'Tồn cao', 'Assortment', 'Khác'];
 var OOS_TYPE = 'Hụt hàng';
+var PO_FULL = 'Có', PO_PART = 'Một phần';   // giá trị cột "Đã giao xong PO"
 var POG_DONE = 'Đã cập nhật POG', POG_TODO = 'Chưa cập nhật POG', POG_NA = 'Không áp dụng POG';
 var CONTACT_DONE = 'Đã cập nhật', CONTACT_NONE = 'Chưa có', CONTACT_REFUSED = 'Không xin được';
 var REFUSE_REASONS = ['Chuỗi không cho cung cấp', 'Cửa hàng trưởng không đồng ý', 'Cửa hàng đang đóng cửa', 'Không gặp được người phụ trách', 'Khác'];
@@ -1097,13 +1098,13 @@ function canClose_(u, is) {
 // Trễ hạn: còn mở và quá hạn. Case hụt hàng đã giao xong PO chỉ còn chờ ảnh nên không tính trễ nữa
 function isLate_(L, now) {
   if (!isOpen_(L) || !L.deadline) return false;
-  if (L.type === OOS_TYPE && L.poDone) return false;
+  if (L.type === OOS_TYPE && L.poDone && L.poDone !== PO_PART) return false;   // giao một phần vẫn tính hạn
   return L.deadline.getTime() < now;
 }
 function caseStatus_(L) {
   if (!isOpen_(L)) return ST.CLOSED;
   if (L.type !== OOS_TYPE || !L.po) return ST.OPEN;
-  return L.poDone ? ST.DELIVERED : ST.SHIPPING;
+  return !L.poDone ? ST.SHIPPING : (L.poDone === PO_PART ? ST.PARTIAL : ST.DELIVERED);
 }
 // Hụt hàng quá hạn giao PO: báo cho SS của cửa hàng, KAM của chuỗi và SO/Trade
 function lateAlert_(u, is) {
@@ -1359,7 +1360,8 @@ function issueOut_(u, is) {
     id: is.id, created: iso_(is.created), type: is.type, title: is.title, code: is.code, store: is.store, chain: is.chain,
     ss: is.ss, sr: is.sr, creator: is.creator,
     po: is.levels[0].po ? { files: is.levels[0].poFiles || [], at: iso_(is.levels[0].poAt), by: is.levels[0].poBy, note: is.levels[0].poNote } : null,
-    poDone: is.levels[0].poDone ? { at: iso_(is.levels[0].poDoneAt), by: is.levels[0].poDoneBy } : null,
+    poDone: is.levels[0].poDone && is.levels[0].poDone !== PO_PART ? { at: iso_(is.levels[0].poDoneAt), by: is.levels[0].poDoneBy } : null,
+    poPart: is.levels[0].poDone === PO_PART ? { at: iso_(is.levels[0].poDoneAt), by: is.levels[0].poDoneBy } : null,
     alert: lateAlert_(u, is), storeType: storeType_(is),
     sku: is.levels[0].sku, skuName: is.levels[0].skuName, skus: splitSkus_(is.levels[0]),
     detail: is.levels[0].detail, photos: is.levels[0].photos, followers: cur.followers,
@@ -1641,12 +1643,13 @@ function apiIssuePo_(ctx, req) {
   });
 }
 
-// Đánh dấu PO đã giao xong (req.undo = true để bỏ). Sau bước này case chỉ còn chờ ảnh tại cửa hàng để đóng
+// Đánh dấu PO đã giao: req.partial = true là mới giao một phần, không có là giao toàn bộ (req.undo = true để bỏ).
+// Case nhiều PO giao lần lượt thì đánh dấu một phần nhiều lần, mỗi lần 1 dòng lịch sử. Sau bước này case chỉ còn chờ ảnh tại cửa hàng để đóng
 function apiIssuePoDone_(ctx, req) {
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
     if (!canPoDone_(u, is)) throw uerr_('Chỉ SO/Trade, SS hoặc KAM đánh dấu được đã giao xong PO');
     if (!is.levels[0].po) throw uerr_('Case chưa có PO');
-    var now = new Date(), done = !req.undo, at = null;
+    var now = new Date(), done = !req.undo, at = null, part = !!req.partial;
     if (done) {
       at = endOfDay_(req.at);                          // chỉ tính theo ngày
       if (!at) throw uerr_('Nhập ngày giao xong. Nếu không thấy ô nhập, đóng app rồi mở lại để cập nhật');
@@ -1654,10 +1657,11 @@ function apiIssuePoDone_(ctx, req) {
       if (is.created && fmt_(at, 'yyyyMMdd') < fmt_(is.created, 'yyyyMMdd')) throw uerr_('Ngày giao xong không được trước ngày tạo case');
     }
     levels.filter(function (L) { return L.id === is.id; }).forEach(function (L) {
-      L.poDone = done ? 'Có' : ''; L.poDoneAt = at || ''; L.poDoneBy = done ? u.name : '';
+      L.poDone = done ? (part ? PO_PART : PO_FULL) : ''; L.poDoneAt = at || ''; L.poDoneBy = done ? u.name : '';
     });
     is.current.updatedAt = now;
-    issueLog_(is.id, is.current.level, u.name, done ? ST.DELIVERED : 'Bỏ đánh dấu giao xong', done ? 'Giao xong ngày ' + fmt_(at, 'dd/MM/yyyy') + ', chờ ảnh tại cửa hàng để đóng' : '');
+    issueLog_(is.id, is.current.level, u.name, done ? (part ? ST.PARTIAL : ST.DELIVERED) : 'Bỏ đánh dấu đã giao',
+      done ? 'Giao ngày ' + fmt_(at, 'dd/MM/yyyy') + (part ? ', còn PO chưa giao xong' : ', chờ ảnh tại cửa hàng để đóng') : '');
   });
 }
 

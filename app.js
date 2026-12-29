@@ -1342,14 +1342,14 @@
   }
 
   /* ======================= issues ======================= */
-  const OOS = 'Hụt hàng', PO_SHIP = 'Có PO đang giao', PO_DONE = 'Đã giao xong PO';
-  // 4 trạng thái; 2 bước PO chỉ có ở case hụt hàng. Trễ hạn là cờ riêng (is.overdue), không phải trạng thái
-  const ISSUE_ST = ['Mở', PO_SHIP, PO_DONE, 'Đóng'];
+  const OOS = 'Hụt hàng', PO_SHIP = 'Có PO đang giao', PO_PART = 'Đã giao xong một phần PO', PO_DONE = 'Đã giao xong PO';
+  // các bước PO chỉ có ở case hụt hàng. Trễ hạn là cờ riêng (is.overdue), không phải trạng thái
+  const ISSUE_ST = ['Mở', PO_SHIP, PO_PART, PO_DONE, 'Đóng'];
   function issueStatus(is) {
     if (is.status === 'Đóng') return 'Đóng';
-    return is.type === OOS && is.po ? (is.poDone ? PO_DONE : PO_SHIP) : 'Mở';
+    return is.type === OOS && is.po ? (is.poDone ? PO_DONE : is.poPart ? PO_PART : PO_SHIP) : 'Mở';
   }
-  const OPEN_ST = ['Mở', PO_SHIP, PO_DONE];
+  const OPEN_ST = ['Mở', PO_SHIP, PO_PART, PO_DONE];
   // hạn hiển thị: hụt hàng đã giao xong PO thì chỉ còn chờ ảnh, không có hạn
   const issueDue = (is) => (is.type === OOS && is.poDone ? { text: 'Chờ ảnh để đóng', cls: '', icon: 'camera' } : relDue(is.deadline));
   // loại cửa hàng theo cơ chế đặt hàng: chuỗi lai = PO, tập trung = non-PO
@@ -1372,10 +1372,10 @@
   const issueHolder = (is) => is.holder || is.assignee;
   const isMine = (is) => same(is.assignee, S.user.name) || same(issueHolder(is), S.user.name);
   function statusTag(st) {
-    const m = { 'Mở': 'iris', 'Có PO đang giao': 'info', 'Đã giao xong PO': 'warn', 'Đã chuyển cấp': 'warn', 'Đóng': 'done' };
+    const m = { 'Mở': 'iris', 'Có PO đang giao': 'info', 'Đã giao xong một phần PO': 'part', 'Đã giao xong PO': 'warn', 'Đã chuyển cấp': 'warn', 'Đóng': 'done' };
     return `<span class="tag ${m[st] || 'na'}">${esc(st)}</span>`;
   }
-  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Có PO đang giao': 'var(--sky)', 'Đã giao xong PO': 'var(--orange)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
+  const statusColor = (st) => ({ 'Mở': 'var(--iris)', 'Có PO đang giao': 'var(--sky)', 'Đã giao xong một phần PO': '#7A5BD0', 'Đã giao xong PO': 'var(--orange)', 'Đóng': 'var(--mint)' })[st] || 'var(--muted)';
 
   async function loadIssues(force) {
     if (S.issues && !force && !S.issuesStale) return S.issues;
@@ -1558,12 +1558,13 @@
           </dl>
           ${is.photos && is.photos.length ? `<div class="thumbs" style="margin-top:12px">${is.photos.map((p, k) => `<button data-ph="${k}"><img src="${imgUrl(p, 200)}" alt="Ảnh vấn đề"></button>`).join('')}</div>` : ''}
         </div>
-        ${is.type === OOS ? `<div class="card po-steps">${ISSUE_ST.map((x, i) => { const at = ISSUE_ST.indexOf(st); return `<div class="${i < at ? 'past' : i === at ? 'now' : ''}"><i></i>${x}</div>`; }).join('')}</div>` : ''}
+        ${is.type === OOS ? `<div class="card po-steps">${ISSUE_ST.filter((x) => x !== PO_PART || st === PO_PART).map((x, i, arr) => { const at = arr.indexOf(st); return `<div class="${i < at ? 'past' : i === at ? 'now' : ''}"><i></i>${x}</div>`; }).join('')}</div>` : ''}
         ${is.po ? `<div class="card po-card" style="padding:14px;margin-bottom:12px">
-          <div style="display:flex;align-items:center;gap:8px"><span class="tag po">${ic('file', 'icon-xs')} ${is.poDone ? PO_DONE : is.type === OOS ? PO_SHIP : 'Đã có PO'}</span><small style="color:var(--muted)">${esc(is.po.by || '')} · ${fmtDT(is.po.at)}</small>${is.can.po ? `<button class="chip" data-act="po" style="margin-left:auto;height:30px">${ic('edit', 'icon-sm')} Cập nhật</button>` : ''}</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tag po">${ic('file', 'icon-xs')} ${is.type !== OOS ? 'Đã có PO' : is.poDone ? PO_DONE : is.poPart ? PO_PART : PO_SHIP}</span><small style="color:var(--muted)">${esc(is.po.by || '')} · ${fmtDT(is.po.at)}</small>${is.can.po ? `<button class="chip" data-act="po" style="margin-left:auto;height:30px">${ic('edit', 'icon-sm')} Cập nhật</button>` : ''}</div>
           ${is.po.note ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(is.po.note)}</p>` : ''}
           ${poFilesHTML(is.po.files)}
-          ${is.poDone ? `<p class="po-done">Giao xong ngày ${fmtDT(is.poDone.at, false)} · ${esc(is.poDone.by || '')}${is.can.poDone ? ' <button class="chip" data-act="podone">Sửa ngày</button> <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
+          ${is.poPart ? `<p class="po-done part">Đã giao một phần, gần nhất ngày ${fmtDT(is.poPart.at, false)} · ${esc(is.poPart.by || '')}${is.can.poDone ? ' <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
+          ${is.poDone ? `<p class="po-done">Giao xong toàn bộ ngày ${fmtDT(is.poDone.at, false)} · ${esc(is.poDone.by || '')}${is.can.poDone ? ' <button class="chip" data-act="podone">Sửa</button> <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
         </div>` : ''}
         ${actions.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${actions.join('')}</div>` : ''}
         <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
@@ -1630,7 +1631,7 @@
       if (a === 'podone') openPoDone(is, (msg) => refresh(msg));
       if (a === 'poundo') {
         busy(btn, true, 'Đang lưu…');
-        try { await api('issuePoDone', { id: is.id, undo: true }); await refresh('Đã bỏ đánh dấu giao xong'); } catch (e) { busy(btn, false); toast(e.message, 'err'); }
+        try { await api('issuePoDone', { id: is.id, undo: true }); await refresh('Đã bỏ đánh dấu đã giao'); } catch (e) { busy(btn, false); toast(e.message, 'err'); }
       }
       if (a === 'del') openDeleteIssue(is, () => {
         sh.close();
@@ -2036,21 +2037,27 @@
   function openPoDone(is, done) {
     const old = is.poDone && is.poDone.at ? dateInput(new Date(is.poDone.at)) : dateInput(new Date());
     const min = is.created ? dateInput(new Date(is.created)) : '';
+    let part = is.poDone ? false : null;            // chưa chọn thì bắt chọn, tránh bấm nhầm làm mất cảnh báo trễ
     const sh = openSheet({
       title: 'Đã giao xong PO', sub: esc(is.id) + ' · ' + esc(is.store),
-      body: `<label class="field"><span>Ngày giao xong</span><input class="input" type="date" id="pdAt" value="${old}" ${min ? `min="${min}"` : ''} max="${dateInput(new Date())}"></label><div class="form-error"></div>`,
+      body: `<div class="field"><span>Đã giao tới đâu</span>
+          <button type="button" class="pick" data-part="1"><span class="box">${ic('check')}</span><span>Đã giao một phần<small class="pick-sub">Còn PO chưa giao, vẫn tính hạn</small></span></button>
+          <button type="button" class="pick ${part === false ? 'on' : ''}" data-part=""><span class="box">${ic('check')}</span><span>Đã giao toàn bộ<small class="pick-sub">Chỉ còn chờ ảnh để đóng</small></span></button></div>
+        <label class="field"><span>Ngày giao</span><input class="input" type="date" id="pdAt" value="${old}" ${min ? `min="${min}"` : ''} max="${dateInput(new Date())}"></label><div class="form-error"></div>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="pdOk">${ic('check', 'icon-sm')} Lưu</button>`
     });
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
     const at = $('#pdAt', sh.el), err = $('.form-error', sh.el);
     at.oninput = () => { err.textContent = ''; };
+    $$('[data-part]', sh.el).forEach((b) => (b.onclick = () => { buzz(5); part = !!b.dataset.part; err.textContent = ''; $$('[data-part]', sh.el).forEach((x) => x.classList.toggle('on', x === b)); }));
     $('#pdOk', sh.el).onclick = async (e) => {
       const btn = e.currentTarget, d = at.value;
-      if (!d) { err.textContent = 'Nhập ngày giao xong'; at.focus(); return; }
+      if (part === null) { err.textContent = 'Chọn đã giao một phần hay toàn bộ'; return; }
+      if (!d) { err.textContent = 'Nhập ngày giao'; at.focus(); return; }
       if (d > dateInput(new Date())) { err.textContent = 'Ngày giao xong không được sau hôm nay'; return; }
       if (min && d < min) { err.textContent = 'Ngày giao xong không được trước ngày tạo case'; return; }
       busy(btn, true, 'Đang lưu…');
-      try { await api('issuePoDone', { id: is.id, at: d }); sh.close(); done('Đã giao xong PO, chờ ảnh để đóng'); } catch (x) { busy(btn, false); err.textContent = x.message; }
+      try { await api('issuePoDone', { id: is.id, at: d, partial: part }); sh.close(); done(part ? 'Đã giao xong một phần PO' : 'Đã giao xong PO, chờ ảnh để đóng'); } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
   }
   function openDeleteIssue(is, done) {
@@ -2210,7 +2217,7 @@
         'Mã issue': is.id, 'Thời gian tạo': fmtDT(first.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
         'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'Loại cửa hàng': storeType(is), 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
         'Chi tiết': is.detail, 'Người tạo': is.creator, 'Người phụ trách': is.assignee || first.assignee,
-        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'Ngày giao xong PO': is.poDone ? fmtDT(is.poDone.at, false) : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
+        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'Ngày giao PO gần nhất': is.poDone || is.poPart ? fmtDT((is.poDone || is.poPart).at, false) : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
         'Trạng thái': issueStatus(is), 'Trễ hạn?': is.overdue ? 'Có' : '', 'Thời gian đóng': fmtDT(cur.closedAt),
         'Số lần chuyển cấp': is.levels.length - 1, 'Lịch sử chuyển cấp': hist, 'Người được thông báo': is.followers.join(', ')
       };

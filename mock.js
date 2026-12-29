@@ -83,8 +83,8 @@
     const meHolder = same(holder, me.name);
     const opts = open ? optsOf(is) : [];
     return Object.assign({}, is, {
-      level: cur.level, assignee: cur.assignee, holder, deadline: cur.deadline, status: open ? (oos && is.po ? (is.poDone ? 'Đã giao xong PO' : 'Có PO đang giao') : 'Mở') : 'Đóng', closedAt: cur.closedAt || '',
-      overdue, po: is.po || null, poDone: is.poDone || null, alert: oos && overdue && (role === 'kam' || role === 'so_trade' || mySs), skus: is.skus || (is.sku ? [{ id: is.sku, name: is.skuName }] : []),
+      level: cur.level, assignee: cur.assignee, holder, deadline: cur.deadline, status: open ? (oos && is.po ? (is.poDone ? 'Đã giao xong PO' : is.poPart ? 'Đã giao xong một phần PO' : 'Có PO đang giao') : 'Mở') : 'Đóng', closedAt: cur.closedAt || '',
+      overdue, po: is.po || null, poDone: is.poDone || null, poPart: is.poPart || null, alert: oos && overdue && (role === 'kam' || role === 'so_trade' || mySs), skus: is.skus || (is.sku ? [{ id: is.sku, name: is.skuName }] : []),
       levels: is.levels.map((L) => Object.assign({ evidence: [], escBy: '', escReason: '', escTo: '', note: '', closedAt: '' }, L)),
       can: { escalate: open && meHolder && opts.length > 0, close: open && (role === 'kam' || role === 'so_trade' || mySs), follow: true, comment: true, delete: same(is.creator, me.name), po: open && oos && ['kam', 'so_trade', 'ss'].includes(role), poDone: open && oos && ['kam', 'so_trade', 'ss'].includes(role), edit: same(is.creator, me.name) || GROUP[me.role] === 'full' },
       escalateOptions: meHolder ? opts.map((u) => ({ username: u.username, name: u.name, roleLabel: LABEL[u.role] })) : []
@@ -168,11 +168,11 @@
       const cur = is.levels[is.levels.length - 1];
       const log = (action, content) => is.logs.push({ at: new Date().toISOString(), level: cur.level, who: me.name, action, content });
       if (a === 'issuePo') {
-        if (b.remove) { is.po = null; is.poDone = null; }
+        if (b.remove) { is.po = null; is.poDone = null; is.poPart = null; }
         else { const keep = (is.po && is.po.files || []).filter((f) => (b.keep || []).includes(f.id)); is.po = { files: keep.concat(b.files || []), at: new Date().toISOString(), by: me.name, note: b.note || '' }; }
         return ok(out(is));
       }
-      if (a === 'issuePoDone') { if (!is.po) return no('Case chưa có PO'); is.poDone = b.undo ? null : { at: b.at, by: me.name }; log(b.undo ? 'Bỏ đánh dấu giao xong' : 'Đã giao xong PO', ''); return ok(out(is)); }
+      if (a === 'issuePoDone') { if (!is.po) return no('Case chưa có PO'); const rec = { at: b.at, by: me.name }; is.poDone = b.undo || b.partial ? null : rec; is.poPart = !b.undo && b.partial ? rec : null; log(b.undo ? 'Bỏ đánh dấu đã giao' : b.partial ? 'Đã giao xong một phần PO' : 'Đã giao xong PO', b.at || ''); return ok(out(is)); }
       if (a === 'issueEdit') {
         if (!(same(is.creator, me.name) || GROUP[me.role] === 'full')) return no('Chỉ người tạo, Admin hoặc KAM được sửa vấn đề');
         if (!b.title) return no('Nhập tên vấn đề');

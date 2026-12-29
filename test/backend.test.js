@@ -267,10 +267,17 @@ console.log('— case flow');
     must(call('bootstrap', {}, tLan), 'bootstrap migrates');
     ok(cell(id, 'Trạng thái') === 'Có PO đang giao' && LV9.data.find(r => r[0] === id)[si] === 'Có PO đang giao', 'old PO case migrated in both sheets');
     ok(LV9.data.filter(r => r[0]).length === n0, 'migration keeps every row');
-    ok(T.data.slice(1).filter(r => r[0]).every(r => ['Mở', 'Có PO đang giao', 'Đã giao xong PO', 'Đóng'].includes(r[T.data[0].indexOf('Trạng thái')])), 'only 4 statuses in tracker');
+    ok(T.data.slice(1).filter(r => r[0]).every(r => ['Mở', 'Có PO đang giao', 'Đã giao xong một phần PO', 'Đã giao xong PO', 'Đóng'].includes(r[T.data[0].indexOf('Trạng thái')])), 'only 4 statuses in tracker');
   }
   for (const [n, t, want] of [['SS', tLan, true], ['KAM chuỗi', tKhanh, true], ['SO/Trade', tSo, true], ['KAM khác', tMinh, false], ['SR', tMy, false], ['SD', tSd, false]]) ok(get(id, t).alert === want, 'late alert ' + n);
+  for (const by of [tSo, tLan]) must(call('issuePoDone', { id, at: doneAt, partial: true }, by), 'partial delivery');
+  { const y = get(id, tLan);
+    ok(y.status === 'Đã giao xong một phần PO' && cell(id, 'Trạng thái') === 'Đã giao xong một phần PO' && cell(id, 'Đã giao xong PO') === 'Một phần', 'partial status in app + sheet');
+    ok(y.poDone === null && y.poPart && y.poPart.by === 'Nguyễn Thị Xuân Lan', 'partial record = latest');
+    ok(y.overdue && y.alert && cell(id, 'Trễ hạn?') === 'Có', 'partial still counts as late');
+    ok(y.logs.filter(l => l.action === 'Đã giao xong một phần PO').length === 2, 'each partial delivery logged'); }
   must(call('issuePoDone', { id, at: doneAt }, tSo), 'SO marks delivered');
+  ok(get(id, tSo).poPart === null, 'full clears partial');
   ok([get(id, tSo).poDone.at, cell(id, 'Giao xong lúc')].every(x => vn(x).slice(0, 10).split('/').reverse().join('-') === doneAt), 'entered date stored in app + sheet');
   let x = get(id, tLan);
   ok(x.status === 'Đã giao xong PO' && !x.overdue && !x.alert && x.poDone.by === 'SO/Trade' && cell(id, 'Trạng thái') === 'Đã giao xong PO', 'delivered: no longer late');
