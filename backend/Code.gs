@@ -1250,7 +1250,7 @@ function writeTrackerReport_(sorted) {
   if (rows.length) {
     t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
     t.sh.getRange(2, t.H[IC.deadline] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy');
-    t.sh.getRange(2, t.H[IC.poDoneAt] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
+    t.sh.getRange(2, t.H[IC.poDoneAt] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy');
   }
 }
 function ensureCols_(sh, names) {
@@ -1648,16 +1648,16 @@ function apiIssuePoDone_(ctx, req) {
     if (!is.levels[0].po) throw uerr_('Case chưa có PO');
     var now = new Date(), done = !req.undo, at = null;
     if (done) {
-      at = parseDate_(req.at);
-      if (!at) throw uerr_('Nhập thời gian đã giao xong. Nếu không thấy ô nhập, đóng app rồi mở lại để cập nhật');
-      if (at.getTime() > now.getTime() + 5 * 60000) throw uerr_('Thời gian giao xong không được sau hiện tại');
-      if (is.created && fmt_(at, 'yyyyMMdd') < fmt_(is.created, 'yyyyMMdd')) throw uerr_('Thời gian giao xong không được trước ngày tạo case');
+      at = endOfDay_(req.at);                          // chỉ tính theo ngày
+      if (!at) throw uerr_('Nhập ngày giao xong. Nếu không thấy ô nhập, đóng app rồi mở lại để cập nhật');
+      if (fmt_(at, 'yyyyMMdd') > fmt_(now, 'yyyyMMdd')) throw uerr_('Ngày giao xong không được sau hôm nay');
+      if (is.created && fmt_(at, 'yyyyMMdd') < fmt_(is.created, 'yyyyMMdd')) throw uerr_('Ngày giao xong không được trước ngày tạo case');
     }
     levels.filter(function (L) { return L.id === is.id; }).forEach(function (L) {
       L.poDone = done ? 'Có' : ''; L.poDoneAt = at || ''; L.poDoneBy = done ? u.name : '';
     });
     is.current.updatedAt = now;
-    issueLog_(is.id, is.current.level, u.name, done ? ST.DELIVERED : 'Bỏ đánh dấu giao xong', done ? 'Giao xong lúc ' + fmt_(at) + ', chờ ảnh tại cửa hàng để đóng' : '');
+    issueLog_(is.id, is.current.level, u.name, done ? ST.DELIVERED : 'Bỏ đánh dấu giao xong', done ? 'Giao xong ngày ' + fmt_(at, 'dd/MM/yyyy') + ', chờ ảnh tại cửa hàng để đóng' : '');
   });
 }
 

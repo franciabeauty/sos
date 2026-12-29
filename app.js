@@ -1563,7 +1563,7 @@
           <div style="display:flex;align-items:center;gap:8px"><span class="tag po">${ic('file', 'icon-xs')} ${is.poDone ? PO_DONE : is.type === OOS ? PO_SHIP : 'Đã có PO'}</span><small style="color:var(--muted)">${esc(is.po.by || '')} · ${fmtDT(is.po.at)}</small>${is.can.po ? `<button class="chip" data-act="po" style="margin-left:auto;height:30px">${ic('edit', 'icon-sm')} Cập nhật</button>` : ''}</div>
           ${is.po.note ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(is.po.note)}</p>` : ''}
           ${poFilesHTML(is.po.files)}
-          ${is.poDone ? `<p class="po-done">Giao xong ${fmtDT(is.poDone.at)} · ${esc(is.poDone.by || '')}${is.can.poDone ? ' <button class="chip" data-act="podone">Sửa giờ</button> <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
+          ${is.poDone ? `<p class="po-done">Giao xong ngày ${fmtDT(is.poDone.at, false)} · ${esc(is.poDone.by || '')}${is.can.poDone ? ' <button class="chip" data-act="podone">Sửa ngày</button> <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
         </div>` : ''}
         ${actions.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${actions.join('')}</div>` : ''}
         <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
@@ -2032,27 +2032,25 @@
       try { await api('issuePo', { id: is.id, remove: true }); sh.close(); done('Đã bỏ đánh dấu PO'); } catch (x) { busy(del, false); err.textContent = x.message; }
     };
   }
-  // Đã giao xong PO: bắt buộc nhập thời gian giao xong
+  // Đã giao xong PO: nhập ngày giao xong, mặc định hôm nay
   function openPoDone(is, done) {
-    const old = is.poDone && is.poDone.at ? localInput(new Date(is.poDone.at)) : '';
+    const old = is.poDone && is.poDone.at ? dateInput(new Date(is.poDone.at)) : dateInput(new Date());
     const min = is.created ? dateInput(new Date(is.created)) : '';
     const sh = openSheet({
       title: 'Đã giao xong PO', sub: esc(is.id) + ' · ' + esc(is.store),
-      body: `<label class="field"><span>Thời gian đã giao xong</span><input class="input" type="datetime-local" id="pdAt" value="${old}" ${min ? `min="${min}T00:00"` : ''} max="${localInput(new Date())}"></label>
-        <button type="button" class="chip" id="pdNow">${ic('clock', 'icon-sm')} Vừa giao xong</button><div class="form-error" style="margin-top:10px"></div>`,
+      body: `<label class="field"><span>Ngày giao xong</span><input class="input" type="date" id="pdAt" value="${old}" ${min ? `min="${min}"` : ''} max="${dateInput(new Date())}"></label><div class="form-error"></div>`,
       foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="pdOk">${ic('check', 'icon-sm')} Lưu</button>`
     });
     $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
     const at = $('#pdAt', sh.el), err = $('.form-error', sh.el);
     at.oninput = () => { err.textContent = ''; };
-    $('#pdNow', sh.el).onclick = () => { buzz(5); at.value = localInput(new Date()); err.textContent = ''; };
     $('#pdOk', sh.el).onclick = async (e) => {
-      const btn = e.currentTarget, d = at.value ? new Date(at.value) : null;
-      if (!d || isNaN(d)) { err.textContent = 'Nhập ngày và giờ đã giao xong'; at.focus(); return; }
-      if (d > new Date()) { err.textContent = 'Thời gian giao xong không được sau hiện tại'; return; }
-      if (min && dateInput(d) < min) { err.textContent = 'Thời gian giao xong không được trước ngày tạo case'; return; }
+      const btn = e.currentTarget, d = at.value;
+      if (!d) { err.textContent = 'Nhập ngày giao xong'; at.focus(); return; }
+      if (d > dateInput(new Date())) { err.textContent = 'Ngày giao xong không được sau hôm nay'; return; }
+      if (min && d < min) { err.textContent = 'Ngày giao xong không được trước ngày tạo case'; return; }
       busy(btn, true, 'Đang lưu…');
-      try { await api('issuePoDone', { id: is.id, at: d.toISOString() }); sh.close(); done('Đã giao xong PO, chờ ảnh để đóng'); } catch (x) { busy(btn, false); err.textContent = x.message; }
+      try { await api('issuePoDone', { id: is.id, at: d }); sh.close(); done('Đã giao xong PO, chờ ảnh để đóng'); } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
   }
   function openDeleteIssue(is, done) {
@@ -2212,7 +2210,7 @@
         'Mã issue': is.id, 'Thời gian tạo': fmtDT(first.created), 'Loại vấn đề': is.type, 'Tên vấn đề': is.title,
         'Mã cửa hàng': is.code, 'Tên cửa hàng': is.store, 'Chuỗi': is.chain, 'Loại cửa hàng': storeType(is), 'SS': is.ss, 'SR': is.sr, 'Mã SKU': is.sku, 'Tên SKU': is.skuName,
         'Chi tiết': is.detail, 'Người tạo': is.creator, 'Người phụ trách': is.assignee || first.assignee,
-        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'Giao xong PO lúc': is.poDone ? fmtDT(is.poDone.at) : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
+        'Cấp hiện tại': cur.level, 'Người đang xử lý': is.holder || cur.escTo || cur.assignee, 'Thời hạn': fmtDT(cur.deadline, false), 'Đã có PO': is.po ? 'Có' : '', 'Ngày giao xong PO': is.poDone ? fmtDT(is.poDone.at, false) : '', 'File PO': is.po ? (is.po.files || []).map((f) => (f.name ? f.name + ': ' : '') + 'https://drive.google.com/file/d/' + f.id + '/view').join('\n') : '',
         'Trạng thái': issueStatus(is), 'Trễ hạn?': is.overdue ? 'Có' : '', 'Thời gian đóng': fmtDT(cur.closedAt),
         'Số lần chuyển cấp': is.levels.length - 1, 'Lịch sử chuyển cấp': hist, 'Người được thông báo': is.followers.join(', ')
       };

@@ -252,10 +252,10 @@ console.log('— case flow');
   ok(get(id, tSo).status === 'Có PO đang giao' && cell(id, 'Trạng thái') === 'Có PO đang giao', 'status shipping in app + sheet');
   bad(call('issuePoDone', { id, at: new Date().toISOString() }, tMy), 'SR cannot mark delivered', 'Chỉ SO/Trade');
   ok(get(id, tKhanh).can.poDone === true, 'KAM can mark delivered');
-  bad(call('issuePoDone', { id }, tSo), 'time required', 'Nhập thời gian');
-  bad(call('issuePoDone', { id, at: new Date(Date.now() + 864e5).toISOString() }, tSo), 'future rejected', 'sau hiện tại');
+  bad(call('issuePoDone', { id }, tSo), 'date required', 'Nhập ngày');
+  bad(call('issuePoDone', { id, at: new Date(Date.now() + 864e5).toISOString() }, tSo), 'future rejected', 'sau hôm nay');
   bad(call('issuePoDone', { id, at: new Date(Date.now() - 3 * 864e5).toISOString() }, tSo), 'before case rejected', 'trước ngày tạo');
-  const doneAt = new Date().toISOString();
+  const doneAt = vn(new Date()).slice(0, 10).split('/').reverse().join('-');
   must(call('issueEdit', { id, deadline: '2026-01-05' }, tLan), 'force overdue');
   ok(get(id, tLan).status === 'Có PO đang giao' && get(id, tLan).overdue && cell(id, 'Trễ hạn?') === 'Có', 'late + shipping keeps status, flag separate');
   {
@@ -271,7 +271,7 @@ console.log('— case flow');
   }
   for (const [n, t, want] of [['SS', tLan, true], ['KAM chuỗi', tKhanh, true], ['SO/Trade', tSo, true], ['KAM khác', tMinh, false], ['SR', tMy, false], ['SD', tSd, false]]) ok(get(id, t).alert === want, 'late alert ' + n);
   must(call('issuePoDone', { id, at: doneAt }, tSo), 'SO marks delivered');
-  ok(get(id, tSo).poDone.at === doneAt && new Date(cell(id, 'Giao xong lúc')).toISOString() === doneAt, 'entered time stored in app + sheet');
+  ok([get(id, tSo).poDone.at, cell(id, 'Giao xong lúc')].every(x => vn(x).slice(0, 10).split('/').reverse().join('-') === doneAt), 'entered date stored in app + sheet');
   let x = get(id, tLan);
   ok(x.status === 'Đã giao xong PO' && !x.overdue && !x.alert && x.poDone.by === 'SO/Trade' && cell(id, 'Trạng thái') === 'Đã giao xong PO', 'delivered: no longer late');
   must(call('issueEscalate', { id, reason: 'thử', to: 'sd' }, tKhanh), 'escalate keeps PO');
