@@ -1203,7 +1203,7 @@ var BRAND_COL = 'Brand';
 function writeTrackerReport_(sorted) {
   var t = issueSheet_();
   if (t.H[IC.poAt] !== undefined) { t.sh.deleteColumn(t.H[IC.poAt] + 1); t = issueSheet_(); }
-  PO_COLS.filter(function (k) { return k !== 'poAt' && k !== 'poDoneAt'; }).map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL, LATE_COL]).forEach(function (col) {
+  PO_COLS.filter(function (k) { return k !== 'poAt'; }).map(function (k) { return IC[k]; }).concat([HISTORY_COL, COMMENT_COL, LATE_COL]).forEach(function (col) {
     if (t.H[col] === undefined) {
       t.sh.getRange(1, t.width + 1).setValue(col);
       t = issueSheet_();
@@ -1225,7 +1225,7 @@ function writeTrackerReport_(sorted) {
     is.levels.forEach(function (L) { (L.followers || []).forEach(function (f) { if (fol.indexOf(f) < 0) fol.push(f); }); });
     R.followers = fol;
     R.po = first.po; R.poFiles = first.poFiles; R.poAt = first.poAt; R.poBy = first.poBy; R.poNote = first.poNote;
-    R.poDone = first.poDone; R.poDoneBy = first.poDoneBy;
+    R.poDone = first.poDone; R.poDoneAt = first.poDoneAt; R.poDoneBy = first.poDoneBy;
     R.deadline = cur.deadline; R.closedAt = cur.closedAt; R.updatedAt = cur.updatedAt || first.updatedAt;
     R.evidence = cur.evidence; R.level = cur.level; R.note = cur.note;
     R.escBy = cur.level > 1 ? cur.escBy : ''; R.escReason = cur.level > 1 ? cur.escReason : ''; R.escTo = cur.level > 1 ? cur.escTo : '';
@@ -1250,6 +1250,7 @@ function writeTrackerReport_(sorted) {
   if (rows.length) {
     t.sh.getRange(2, 1, rows.length, t.width).setValues(rows);
     t.sh.getRange(2, t.H[IC.deadline] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy');
+    t.sh.getRange(2, t.H[IC.poDoneAt] + 1, rows.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
   }
 }
 function ensureCols_(sh, names) {
@@ -1319,9 +1320,9 @@ function canPo_(u, is) {
   if (is.type !== OOS_TYPE || !isOpen_(is.current)) return false;
   return u.role === 'so_trade' || u.role === 'kam' || (u.role === 'ss' && issueVisible_(u, is));
 }
-// Đánh dấu đã giao xong PO: SO/Trade hoặc SS
+// Đánh dấu đã giao xong PO: SO/Trade, SS, KAM (như quyền đính kèm PO)
 function canPoDone_(u, is) {
-  return canPo_(u, is) && u.role !== 'kam';
+  return canPo_(u, is);
 }
 function issueVisible_(u, is) {
   if (u.group === 'full' || u.group === 'viewall') return true;
@@ -1643,14 +1644,20 @@ function apiIssuePo_(ctx, req) {
 // Đánh dấu PO đã giao xong (req.undo = true để bỏ). Sau bước này case chỉ còn chờ ảnh tại cửa hàng để đóng
 function apiIssuePoDone_(ctx, req) {
   return mutateIssue_(ctx, str_(req.id), function (is, levels, u) {
-    if (!canPoDone_(u, is)) throw uerr_('Chỉ SO/Trade hoặc SS đánh dấu được đã giao xong PO');
+    if (!canPoDone_(u, is)) throw uerr_('Chỉ SO/Trade, SS hoặc KAM đánh dấu được đã giao xong PO');
     if (!is.levels[0].po) throw uerr_('Case chưa có PO');
-    var now = new Date(), done = !req.undo;
+    var now = new Date(), done = !req.undo, at = null;
+    if (done) {
+      at = parseDate_(req.at);
+      if (!at) throw uerr_('Nhập thời gian đã giao xong. Nếu không thấy ô nhập, đóng app rồi mở lại để cập nhật');
+      if (at.getTime() > now.getTime() + 5 * 60000) throw uerr_('Thời gian giao xong không được sau hiện tại');
+      if (is.created && fmt_(at, 'yyyyMMdd') < fmt_(is.created, 'yyyyMMdd')) throw uerr_('Thời gian giao xong không được trước ngày tạo case');
+    }
     levels.filter(function (L) { return L.id === is.id; }).forEach(function (L) {
-      L.poDone = done ? 'Có' : ''; L.poDoneAt = done ? now : ''; L.poDoneBy = done ? u.name : '';
+      L.poDone = done ? 'Có' : ''; L.poDoneAt = at || ''; L.poDoneBy = done ? u.name : '';
     });
     is.current.updatedAt = now;
-    issueLog_(is.id, is.current.level, u.name, done ? ST.DELIVERED : 'Bỏ đánh dấu giao xong', done ? 'Chờ ảnh tại cửa hàng để đóng' : '');
+    issueLog_(is.id, is.current.level, u.name, done ? ST.DELIVERED : 'Bỏ đánh dấu giao xong', done ? 'Giao xong lúc ' + fmt_(at) + ', chờ ảnh tại cửa hàng để đóng' : '');
   });
 }
 

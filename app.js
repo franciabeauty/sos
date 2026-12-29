@@ -1563,7 +1563,7 @@
           <div style="display:flex;align-items:center;gap:8px"><span class="tag po">${ic('file', 'icon-xs')} ${is.poDone ? PO_DONE : is.type === OOS ? PO_SHIP : 'Đã có PO'}</span><small style="color:var(--muted)">${esc(is.po.by || '')} · ${fmtDT(is.po.at)}</small>${is.can.po ? `<button class="chip" data-act="po" style="margin-left:auto;height:30px">${ic('edit', 'icon-sm')} Cập nhật</button>` : ''}</div>
           ${is.po.note ? `<p style="margin:10px 0 0;white-space:pre-wrap">${esc(is.po.note)}</p>` : ''}
           ${poFilesHTML(is.po.files)}
-          ${is.poDone ? `<p class="po-done">Giao xong ${fmtDT(is.poDone.at)} · ${esc(is.poDone.by || '')}${is.can.poDone ? ' <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
+          ${is.poDone ? `<p class="po-done">Giao xong ${fmtDT(is.poDone.at)} · ${esc(is.poDone.by || '')}${is.can.poDone ? ' <button class="chip" data-act="podone">Sửa giờ</button> <button class="chip" data-act="poundo">Bỏ đánh dấu</button>' : ''}</p>` : ''}
         </div>` : ''}
         ${actions.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${actions.join('')}</div>` : ''}
         <div class="section-t"><h4>Các cấp xử lý</h4><span>${is.levels.length} cấp</span></div>
@@ -1627,10 +1627,10 @@
       if (a === 'close') openCloseIssue(is, () => refresh('Đã đóng vấn đề', 'party'));
       if (a === 'edit') openIssueEdit(is, () => refresh('Đã lưu thay đổi'));
       if (a === 'po') openPo(is, (msg) => refresh(msg));
-      if (a === 'podone' || a === 'poundo') {
-        const undo = a === 'poundo';
+      if (a === 'podone') openPoDone(is, (msg) => refresh(msg));
+      if (a === 'poundo') {
         busy(btn, true, 'Đang lưu…');
-        try { await api('issuePoDone', { id: is.id, undo }); await refresh(undo ? 'Đã bỏ đánh dấu giao xong' : 'Đã giao xong PO, chờ ảnh để đóng'); } catch (e) { busy(btn, false); toast(e.message, 'err'); }
+        try { await api('issuePoDone', { id: is.id, undo: true }); await refresh('Đã bỏ đánh dấu giao xong'); } catch (e) { busy(btn, false); toast(e.message, 'err'); }
       }
       if (a === 'del') openDeleteIssue(is, () => {
         sh.close();
@@ -2030,6 +2030,29 @@
     if (del) del.onclick = async () => {
       busy(del, true, 'Đang bỏ…');
       try { await api('issuePo', { id: is.id, remove: true }); sh.close(); done('Đã bỏ đánh dấu PO'); } catch (x) { busy(del, false); err.textContent = x.message; }
+    };
+  }
+  // Đã giao xong PO: bắt buộc nhập thời gian giao xong
+  function openPoDone(is, done) {
+    const old = is.poDone && is.poDone.at ? localInput(new Date(is.poDone.at)) : '';
+    const min = is.created ? dateInput(new Date(is.created)) : '';
+    const sh = openSheet({
+      title: 'Đã giao xong PO', sub: esc(is.id) + ' · ' + esc(is.store),
+      body: `<label class="field"><span>Thời gian đã giao xong</span><input class="input" type="datetime-local" id="pdAt" value="${old}" ${min ? `min="${min}T00:00"` : ''} max="${localInput(new Date())}"></label>
+        <button type="button" class="chip" id="pdNow">${ic('clock', 'icon-sm')} Vừa giao xong</button><div class="form-error" style="margin-top:10px"></div>`,
+      foot: `<button class="btn btn-ghost" data-close>Huỷ</button><button class="btn btn-primary" id="pdOk">${ic('check', 'icon-sm')} Lưu</button>`
+    });
+    $('.sheet-foot [data-close]', sh.el).onclick = () => sh.close();
+    const at = $('#pdAt', sh.el), err = $('.form-error', sh.el);
+    at.oninput = () => { err.textContent = ''; };
+    $('#pdNow', sh.el).onclick = () => { buzz(5); at.value = localInput(new Date()); err.textContent = ''; };
+    $('#pdOk', sh.el).onclick = async (e) => {
+      const btn = e.currentTarget, d = at.value ? new Date(at.value) : null;
+      if (!d || isNaN(d)) { err.textContent = 'Nhập ngày và giờ đã giao xong'; at.focus(); return; }
+      if (d > new Date()) { err.textContent = 'Thời gian giao xong không được sau hiện tại'; return; }
+      if (min && dateInput(d) < min) { err.textContent = 'Thời gian giao xong không được trước ngày tạo case'; return; }
+      busy(btn, true, 'Đang lưu…');
+      try { await api('issuePoDone', { id: is.id, at: d.toISOString() }); sh.close(); done('Đã giao xong PO, chờ ảnh để đóng'); } catch (x) { busy(btn, false); err.textContent = x.message; }
     };
   }
   function openDeleteIssue(is, done) {
